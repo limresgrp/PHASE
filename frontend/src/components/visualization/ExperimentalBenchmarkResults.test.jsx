@@ -38,3 +38,21 @@ test('unsupported common ranks explain the missing map instead of rendering an e
   render(<ExperimentalBenchmarkResults result={{ ...result, scores: result.scores.map((s) => ({ ...s, common_rank: null })) }} />);
   expect(screen.getByText(/No supported ranks for this axis pair/)).toBeInTheDocument();
 });
+
+test('regional results explicitly identify the scope and interaction policy', () => {
+  render(<ExperimentalBenchmarkResults result={{ ...result, projection: {
+    selection: { name: 'Helix 6' }, node_count: 20, edge_count: 35, edge_mode: 'internal',
+  } }} />);
+  expect(screen.getByText(/Regional view: Helix 6/)).toHaveTextContent('20 residues');
+  expect(screen.getByText(/Regional view: Helix 6/)).toHaveTextContent('both residues selected');
+});
+
+test('edges-only whole-protein results distinguish residue scope from enabled node terms', () => {
+  render(<ExperimentalBenchmarkResults result={{ ...result, projection: {
+    selected_residue_count: 300, node_count: 0, edge_count: 1000, edge_mode: 'incident', term_mode: 'edges',
+  } }} />);
+  const banner = screen.getByText(/Regional view: Whole protein/);
+  expect(banner).toHaveTextContent('Edges only');
+  expect(banner).toHaveTextContent('300 residues');
+  expect(banner).toHaveTextContent('0 node terms');
+});

@@ -46,6 +46,22 @@ Select optional additional MD or sampled ensembles if you want to color their en
 
 Jobs run asynchronously, without nested queue jobs or waiting for another worker. One web worker is sufficient. Progress reports trajectory evaluation and bootstrap stages. No uploaded trajectory coordinates are required: this analysis consumes existing assigned categorical samples.
 
+## Add Newly Created States From the Web
+
+The **State coverage** panel lists states missing from existing ensemble-mode
+hotspot analyses. **Review & update** lets you add one or more of them using
+the original endpoint models, A/B reference groups, block length, bootstrap and
+seed. Added states are preference-coloring ensembles, not new A/B references.
+Thus this does not change the definition of the discriminative hotspot analysis.
+
+Descriptor-ready states without assignments are assigned with one process in
+the same background job. States needing descriptors or having ambiguous assigned
+samples are clearly flagged. The job reports progress and works with one worker.
+Its new result is selected when ready; the original remains available.
+Parameter-only analyses are marked not applicable, because they evaluate models
+without evaluating individual states. Coverage detects absent states, not stale
+data for already included state IDs.
+
 ## Run From the Console
 
 Open a cluster in `./scripts/phase_console.sh`, then choose **Model-pair discriminative hotspots**. Select models, mode, and endpoint reference MD samples. The interactive wrapper is also independently runnable:

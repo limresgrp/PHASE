@@ -1,5 +1,90 @@
 # Experimental Structure Benchmark
 
+## Include Newly Added Structures
+
+The web page's **State coverage** panel checks each existing benchmark against
+the current system's PDB-only states without loading energy arrays or trajectories.
+It lists how many structures are absent and how many are ready to add. Click
+**Review & update**, select the missing structures, then **Update with N states**.
+**Check** refreshes coverage after building or adding states elsewhere.
+
+States must have exactly one frame. Build descriptors in the System page first;
+if no cluster assignment exists, the update job creates one with a single process.
+If multiple assigned samples exist for a state, use the new-benchmark dialog to
+choose the intended sample instead of silently selecting an arbitrary assignment.
+
+Updating creates a new immutable benchmark revision and opens it when ready.
+The old result is kept. Original structures, model contrasts, annotation snapshot,
+hotspot references and analysis settings are retained. Newly added structures are
+initially unlabelled in that snapshot. Scores, common support, ranks, statistics,
+fingerprints and maps are recomputed together: adding structures can change ranks
+and common-support scores even for previously included structures.
+
+The job runs in the normal queue with progress and works with one RQ worker.
+No model fitting is performed. A stale analysis snapshot or an invalid input is
+reported rather than silently dropping states. Coverage checks presence only;
+they do not detect a changed PDB/trajectory under an already included state ID.
+
+## Regional Views From Saved Selections
+
+Open an existing benchmark and use **Residue scope → Saved residue selection**.
+Selections are loaded from the selected cluster's saved residue selections.
+The default **Whole protein** displays the original immutable result.
+
+Use **Energy terms** to choose **Nodes only**, **Edges only**, or **Nodes + edges**
+(default). This also works without a saved residue selection. Nodes use the
+stored field contributions; edges use the stored interaction contributions.
+Scores, within-PDB ranks, statistics, coverage, local fingerprints and maps are
+recomputed using only those terms. Hotspot lists exclude the disabled term type.
+The decomposition retains the analysis's zero-sum gauge: it is a diagnostic of
+the fitted Hamiltonians, not a direct cluster-frequency similarity measure.
+Common support is restricted to the enabled terms. For a fixed region and
+interaction policy, node-only and edge-only energies sum to the combined energy
+when both component scores are available; ranks are recalculated independently
+and are not additive.
+
+For a regional view choose one of two interaction policies:
+
+- **Touching selected residues** (default): include each selected node and every
+  edge with at least one selected endpoint, counting each edge only once.
+- **Both residues selected**: include selected nodes and only edges wholly
+  inside the selection.
+
+The backend reads the original NPZ's per-node/per-edge contributions and
+recalculates regional totals, within-PDB ranks, label statistics, coverage QC,
+axis relationships, fingerprint normalization/distances, PCoA and global/local
+comparisons. No model fitting, descriptor extraction or cluster assignment is
+repeated. This works with existing benchmarks that contain stored contributions;
+no separate analysis per selection is needed. An empty/unmatched selection is
+reported as an error, never silently interpreted as the whole protein.
+
+Missing residues remain absent observations. Common support is the intersection
+of available selected terms across the same original structure set. A selection
+with no common observations can therefore have unavailable common ranks/maps;
+the missing values are not replaced with zeros. Incident edges still require
+both endpoints to be observed, even when only one belongs to the selection.
+In **Nodes only**, the interaction policy is hidden and has no effect. In
+**Edges only**, selecting a region still selects its interactions according to
+that policy, but contributes no node energies. If no edges are supported, scores
+and maps are unavailable rather than a misleading zero.
+
+Hotspot rankings and cross-axis hotspot comparisons are restricted to the
+selected terms, using the full stored rankings rather than filtering only the
+original top 100. Their per-term parameter/ensemble scores retain the original
+definition and reference ensembles; selecting a region does not refit models or
+rebootstrap individual terms.
+
+All displayed ranks are recalculated for the region. They are percentiles
+within the selected PDB set, not calibrated MD-endpoint positions or biological
+state probabilities. Regional and whole-protein ranks need not agree.
+
+The source NPZ, summaries and metadata are never overwritten. **Download filtered
+view (JSON)** exports the derived summaries together with the resolved canonical
+residue keys, selection identity, energy-term mode and edge policy. The CSV/JSON/NPZ bundle link
+continues to download the **original whole-protein analysis**, explicitly labeled
+as such. Saved selection names and numbers refer to the canonical system basis,
+which may differ from an individual PDB's numbering.
+
 ## Purpose and Scope
 
 Compare supplied experimental/static structures using several Potts-model contrasts and user-authored labels. The output is quantitative evidence only. PHASE does not infer biological meaning, efficacy, activation, allostery, causality or mechanism from the results. Labels are annotations supplied by the scientist, not predictions.

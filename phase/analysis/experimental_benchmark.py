@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from copy import deepcopy
 import csv
 import hashlib
 import io
@@ -179,11 +180,23 @@ def compute_benchmark(models, contrasts, labels, state_ids, scheme, *, fingerpri
         raise ValueError('Exactly one assigned frame is required per selected state.')
     edges = sorted(set().union(*(set(d.edges) for d in deltas)))
     edge_observed = np.column_stack([observed[:, r] & observed[:, s] for r, s in edges]) if edges else np.zeros((len(x), 0), bool)
-    observed_terms = np.column_stack([observed, edge_observed])
-    common = observed_terms.all(axis=0)
     terms = np.stack([term_values(d, labels, edges) for d in deltas])
     n = len(k)
     axis_support = np.array([np.r_[np.ones(n, bool), [e in d.J for e in edges]] for d in deltas], dtype=bool)
+    result, arrays = summarize_benchmark_terms(terms, observed, edge_observed, edges, axis_support,
+        contrasts, state_ids, scheme, fingerprint_mode=fingerprint_mode, distance=distance,
+        positive_label=positive_label, negative_label=negative_label, best_oriented=best_oriented,
+        bh=bh, global_threshold=global_threshold, local_threshold=local_threshold)
+    return result, arrays, deltas
+
+
+def summarize_benchmark_terms(terms, observed, edge_observed, edges, axis_support, contrasts, state_ids, scheme, *,
+                              fingerprint_mode='standardized', distance='euclidean', positive_label=None,
+                              negative_label=None, best_oriented=False, bh=True, global_threshold=.15,
+                              local_threshold=None):
+    """Recompute summaries from saved contributions, without models or assignments."""
+    n = observed.shape[1]
+    common = np.column_stack([observed, edge_observed]).all(axis=0)
     raw = np.stack([score_terms(t, support) for t, support in zip(terms, axis_support)], axis=1)
     common_scores = np.stack([score_terms(t, common & support) for t, support in zip(terms, axis_support)], axis=1)
     raw_ranks = np.column_stack([percentiles(v) for v in raw.T])
@@ -192,7 +205,7 @@ def compute_benchmark(models, contrasts, labels, state_ids, scheme, *, fingerpri
     ordinal = {label: i for i, label in enumerate(scheme['categories'])} if scheme['kind'] == 'ordinal' else None
     target = np.array([ordinal.get(label, np.nan) for label in annotation]) if ordinal else None
     statistics, qc = [], []
-    for i, delta in enumerate(deltas):
+    for i, support in enumerate(axis_support):
         for variant, matrix in [('raw', raw), ('common', common_scores)]:
             row = {'axis': i, 'variant': variant}
             if target is not None:
@@ -202,13 +215,14 @@ def compute_benchmark(models, contrasts, labels, state_ids, scheme, *, fingerpri
                     raise ValueError('Select declared positive and negative AUC categories.')
                 row['auc'] = signed_auc(matrix[:, i], annotation, positive_label, negative_label, best_oriented)
             statistics.append(row)
-        edge_counts = edge_observed[:, [e in delta.J for e in edges]].sum(axis=1)
-        node_counts = observed.sum(axis=1)
-        combined_coverage = (node_counts + edge_counts) / (n + len(delta.edges))
+        edge_counts = edge_observed[:, support[n:]].sum(axis=1)
+        node_counts = observed[:, support[:n]].sum(axis=1)
+        node_total, edge_total = int(support[:n].sum()), int(support[n:].sum())
+        combined_coverage = (node_counts + edge_counts) / max(1, node_total + edge_total)
         coverage_correlation = correlation(raw[:, i], combined_coverage)
         qc.append({'axis': i, 'node_counts': node_counts, 'edge_counts': edge_counts,
-                   'node_fraction': node_counts / n, 'edge_fraction': edge_counts / len(delta.edges) if delta.edges else np.full(len(x), np.nan),
-                   'common_nodes': int(common[:n].sum()), 'common_edges': int((common[n:] & axis_support[i, n:]).sum()),
+                   'node_fraction': node_counts / node_total if node_total else np.full(len(state_ids), np.nan), 'edge_fraction': edge_counts / edge_total if edge_total else np.full(len(state_ids), np.nan),
+                   'common_nodes': int((common[:n] & support[:n]).sum()), 'common_edges': int((common[n:] & axis_support[i, n:]).sum()),
                    'raw_vs_coverage': coverage_correlation,
                    'raw_vs_node_coverage': correlation(raw[:, i], node_counts),
                    'raw_vs_edge_coverage': correlation(raw[:, i], edge_counts),
@@ -262,20 +276,20 @@ def compute_benchmark(models, contrasts, labels, state_ids, scheme, *, fingerpri
     mean, std = raw_fp.mean(axis=0), raw_fp.std(axis=0)
     standardized = np.divide(raw_fp - mean, std, out=np.zeros_like(raw_fp), where=std > 1e-12)
     chosen = standardized if fingerprint_mode == 'standardized' else raw_fp
-    euclidean = squareform(pdist(standardized, 'euclidean')) if raw_fp.shape[1] else np.full((len(x), len(x)), np.nan)
+    euclidean = squareform(pdist(standardized, 'euclidean')) if raw_fp.shape[1] else np.full((len(state_ids), len(state_ids)), np.nan)
     np.fill_diagonal(euclidean, 0)
-    corr_dist = np.full((len(x), len(x)), np.nan)
+    corr_dist = np.full((len(state_ids), len(state_ids)), np.nan)
     np.fill_diagonal(corr_dist, 0)
-    for i, j in itertools.combinations(range(len(x)), 2):
+    for i, j in itertools.combinations(range(len(state_ids)), 2):
         if chosen.shape[1] and np.ptp(chosen[i]) and np.ptp(chosen[j]):
             corr_dist[i, j] = corr_dist[j, i] = np.clip(1 - np.corrcoef(chosen[i], chosen[j])[0, 1], 0, 2)
     selected_distance = euclidean if distance == 'euclidean' else corr_dist
     embedding = pcoa(selected_distance)
-    finite_local = selected_distance[np.triu_indices(len(x), 1)]
+    finite_local = selected_distance[np.triu_indices(len(state_ids), 1)]
     finite_local = finite_local[np.isfinite(finite_local)]
     local_cutoff = local_threshold if local_threshold is not None else (float(np.quantile(finite_local, .75)) if finite_local.size else np.nan)
     discordance = []
-    for i, j in itertools.combinations(range(len(x)), 2):
+    for i, j in itertools.combinations(range(len(state_ids)), 2):
         differences = common_ranks[i] - common_ranks[j]
         global_difference = np.sqrt(np.mean(differences ** 2)) if np.isfinite(differences).all() else np.nan
         local = selected_distance[i, j]
@@ -297,7 +311,78 @@ def compute_benchmark(models, contrasts, labels, state_ids, scheme, *, fingerpri
     if embedding['available']:
         arrays['pcoa_coordinates'] = embedding['coordinates']
         arrays['pcoa_eigenvalues'] = embedding['eigenvalues']
-    return result, arrays, deltas
+    return result, arrays
+
+
+def project_benchmark(directory, selected_indices=None, *, edge_mode='incident', selection=None, term_mode='both'):
+    """Read-only regional projection of immutable benchmark artifacts."""
+    directory = Path(directory)
+    original = json.loads((directory / 'summary.json').read_text())
+    if edge_mode not in ('incident', 'internal'):
+        raise ValueError('Choose incident or internal edges.')
+    if term_mode not in ('both', 'nodes', 'edges'):
+        raise ValueError('Choose both, nodes or edges terms.')
+    with np.load(directory / 'analysis.npz', allow_pickle=False) as data:
+        required = {'term_contributions', 'node_observed', 'edge_observed', 'axis_support', 'residue_keys', 'edges', 'state_ids'}
+        if not required <= set(data.files):
+            raise ValueError('This benchmark lacks stored term contributions; rerun it to enable regional views.')
+        keys = data['residue_keys'].astype(str)
+        selected = np.zeros(len(keys), bool)
+        indices = list(range(len(keys))) if selected_indices is None else list(selected_indices)
+        if not indices or any(not isinstance(i, (int, np.integer)) or not 0 <= i < len(keys) for i in indices):
+            raise ValueError('Selection must contain valid residues from this benchmark.')
+        selected[indices] = True
+        edges = data['edges']
+        ends = selected[edges]
+        selected_edges = ends.any(axis=1) if edge_mode == 'incident' else ends.all(axis=1)
+        selected_nodes = selected if term_mode != 'edges' else np.zeros_like(selected)
+        if term_mode == 'nodes':
+            selected_edges = np.zeros_like(selected_edges)
+        support = np.r_[selected_nodes, selected_edges]
+        params = original['metadata']['parameters']
+        options = {k: params[k] for k in ('fingerprint_mode', 'distance', 'positive_label', 'negative_label',
+                   'best_oriented', 'bh', 'global_threshold', 'local_threshold') if k in params}
+        contrasts = [(a['model_a_id'], a['model_b_id']) for a in original['axes']]
+        summary, arrays = summarize_benchmark_terms(
+            data['term_contributions'], data['node_observed'] & selected_nodes,
+            data['edge_observed'] & selected_edges, edges, data['axis_support'] & support,
+            contrasts, data['state_ids'].astype(str).tolist(), original['label_scheme'], **options)
+        scores = []
+        for row, state in enumerate(original['states']):
+            for axis, info in enumerate(original['axes']):
+                qc = summary['coverage_qc'][axis]
+                scores.append({'state_id': state['state_id'], 'state_name': state['name'],
+                    'label': original['label_scheme']['labels'].get(state['state_id']),
+                    'axis': axis, 'axis_name': info['name'],
+                    **{key: arrays[key + 's'][row, axis] for key in ('raw_score', 'common_score', 'raw_rank', 'common_rank')},
+                    'observed_nodes': qc['node_counts'][row], 'observed_edges': qc['edge_counts'][row],
+                    'common_nodes': qc['common_nodes'], 'common_edges': qc['common_edges']})
+        hotspots = []
+        for item in original['hotspots']:
+            axis = item['axis']
+            filtered = {'axis': axis, 'mode': item['mode']}
+            # Read full stored rankings, not the original summary's top 100.
+            for kind, enabled in [('node', selected_nodes), ('edge', selected_edges)]:
+                values = data[f'hotspot_{axis}_{kind}']
+                positions = np.arange(len(keys)) if kind == 'node' else data[f'hotspot_{axis}_edge_index']
+                rows = []
+                for local, index in enumerate(positions):
+                    if enabled[index]:
+                        identity = keys[index] if kind == 'node' else '--'.join(keys[edges[index]])
+                        rows.append({'identity': identity, 'index': int(index), 'score': values[local]})
+                rows.sort(key=lambda r: (-abs(r['score']) if np.isfinite(r['score']) else np.inf, r['index']))
+                filtered['nodes' if kind == 'node' else 'edges'] = rows
+            hotspots.append(filtered)
+        summary.update(axes=original['axes'], states=original['states'], scores=scores,
+            metadata=original['metadata'], label_scheme=original['label_scheme'],
+            distance_matrices={'euclidean': arrays['euclidean_distance'], 'correlation': arrays['correlation_distance']},
+            hotspot_comparisons=hotspot_comparisons(hotspots, params.get('top_k', 20)),
+            hotspots=[{**h, 'nodes': h['nodes'][:100], 'edges': h['edges'][:100]} for h in hotspots],
+            projection={'selection': selection, 'edge_mode': edge_mode, 'term_mode': term_mode,
+                        'residue_keys': keys[selected].tolist(), 'selected_residue_count': int(selected.sum()),
+                        'node_count': int(selected_nodes.sum()),
+                        'edge_count': int(selected_edges.sum()), 'immutable_source': True})
+    return clean_json(summary)
 
 
 def _sample_path(store, project, system, entry):
@@ -345,6 +430,7 @@ def run_experimental_benchmark(project_id, system_id, cluster_id, *, store, stat
                                scheme_id=None, label_scheme=None, state_samples=None,
                                hotspots_mode='parameter', top_k=20, block_length=50, bootstrap=200, seed=0,
                                assign_missing=True, name=None, progress_callback=None, **options):
+    contrasts = deepcopy(contrasts)
     if hotspots_mode not in ('parameter', 'ensemble') or top_k < 1 or seed < 0 or block_length < 1 or bootstrap < 0 or (0 < bootstrap < 50):
         raise ValueError('Invalid hotspot mode, top-k, seed, block length or bootstrap count (0 or >=50).')
     defaults = {'fingerprint_mode': 'standardized', 'distance': 'euclidean', 'positive_label': None,
@@ -447,6 +533,7 @@ def run_experimental_benchmark(project_id, system_id, cluster_id, *, store, stat
                 mid = contrast[f'model_{side}_id']
                 ids = contrast.get(f'reference_{side}')
                 ids = ids if ids is not None else suggested_references(model_entries[mid], samples.values())
+                contrast[f'reference_{side}'] = list(ids)
                 if not ids or len(ids) != len(set(ids)):
                     raise ValueError('Ensemble hotspots require nonempty, nonduplicated assigned MD references for A and B.')
                 blocks = []
@@ -566,5 +653,3 @@ def benchmark_context(store, project, system_id, cluster):
             'models': [{'model_id': m['model_id'], 'name': m.get('name') or m['model_id'], 'suggested_references': suggested_references(m, samples)} for m in models],
             'md_samples': [{'sample_id': s['sample_id'], 'name': s.get('name') or s['sample_id']} for s in samples if s.get('type') == 'md_eval'],
             'label_schemes': list_schemes(store, project, system_id)}
-
-

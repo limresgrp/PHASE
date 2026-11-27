@@ -13,7 +13,7 @@ import tempfile
 
 from backend.api.v1.common import project_store, get_queue
 from phase.services.analysis_annotations import list_schemes, save_scheme, delete_scheme, get_scheme, validate_scheme
-from phase.analysis.experimental_benchmark import ANALYSIS_TYPE, benchmark_context
+from phase.analysis.experimental_benchmark import ANALYSIS_TYPE, benchmark_context, project_benchmark
 
 router = APIRouter(prefix='/projects/{project_id}/systems/{system_id}/experimental-benchmarks')
 
@@ -142,9 +142,38 @@ def result_directory(project, system, cluster, identifier):
     return directory
 
 
+def regional_result(directory, setup_id, edge_mode, term_mode='both'):
+    import numpy as np
+    from phase.common.residue_selections import selected_residue_indices_from_setup
+    if not setup_id:
+        return project_benchmark(directory, edge_mode=edge_mode, term_mode=term_mode)
+    setup_dir = directory.parents[2] / 'ui_setups'
+    path = (setup_dir / f'{setup_id}.json').resolve()
+    if path.parent != setup_dir.resolve():
+        raise ValueError('Invalid selection identifier.')
+    setup = json.loads(path.read_text())
+    if setup.get('setup_type') != 'residue_selection':
+        raise ValueError('Choose a saved residue selection.')
+    payload = setup.get('payload') or {}
+    # Some selection producers store the resolved indices without OR blocks.
+    if not payload.get('blocks'):
+        payload = {**payload, 'blocks': [{'residue_indices': payload.get('selected_residue_indices', [])}]}
+    with np.load(directory / 'analysis.npz', allow_pickle=False) as data:
+        indices = selected_residue_indices_from_setup(payload, data['residue_keys'].astype(str).tolist())
+    if not indices:
+        raise ValueError('This saved selection matches no residues in the benchmark.')
+    return project_benchmark(directory, sorted(indices), edge_mode=edge_mode,
+                             selection={'setup_id': setup_id, 'name': setup.get('name') or setup_id}, term_mode=term_mode)
+
+
 @router.get('/analyses/{analysis_id}')
-async def result(project_id: str, system_id: str, analysis_id: str, cluster_id: str):
+async def result(project_id: str, system_id: str, analysis_id: str, cluster_id: str,
+                 residue_selection_setup_id: str | None = None,
+                 edge_mode: Literal['incident', 'internal'] = 'incident',
+                 term_mode: Literal['both', 'nodes', 'edges'] = 'both'):
     directory = await call(result_directory, project_id, system_id, cluster_id, analysis_id)
+    if residue_selection_setup_id or term_mode != 'both':
+        return await call(regional_result, directory, residue_selection_setup_id, edge_mode, term_mode)
     return await call(lambda: json.loads((directory / 'summary.json').read_text()))
 
 

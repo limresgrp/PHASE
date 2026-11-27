@@ -185,6 +185,93 @@ def test_full_workflow_immutable_atomic_artifacts_and_no_state_edits(store):
     assert not list(store.root.glob('.experimental-benchmark-*'))
 
 
+def test_regional_projection_whole_protein_matches_original_without_writes(store):
+    from phase.analysis.experimental_benchmark import project_benchmark
+    meta = run(store)
+    directory = store.root / 'analyses' / 'experimental_structure_benchmark' / meta['analysis_id']
+    before = {p.name: p.read_bytes() for p in directory.iterdir()}
+    original = json.loads(before['summary.json'])
+    projected = project_benchmark(directory, [0, 1, 2])
+    for key in ('scores', 'statistics', 'coverage_qc', 'axis_redundancy', 'axis_algebra',
+                'distance_matrices', 'hotspots', 'hotspot_comparisons', 'discordance', 'pcoa'):
+        assert projected[key] == original[key], key
+    assert before == {p.name: p.read_bytes() for p in directory.iterdir()}
+
+
+def test_regional_projection_edges_masks_ranks_and_hotspots(store):
+    from phase.analysis.experimental_benchmark import project_benchmark, percentiles
+    meta = run(store)
+    directory = store.root / 'analyses' / 'experimental_structure_benchmark' / meta['analysis_id']
+    incident = project_benchmark(directory, [0], edge_mode='incident')
+    internal = project_benchmark(directory, [0], edge_mode='internal')
+    assert incident['projection']['edge_count'] == 2
+    assert internal['projection']['edge_count'] == 0
+    with np.load(directory / 'analysis.npz') as data:
+        # Axis 0 has the 0--2 coupling but not the union basis's 0--1 edge.
+        edge = list(map(tuple, data['edges'])).index((0, 2))
+        expected = np.nansum(data['term_contributions'][0][:, [0, 3 + edge]], axis=1)
+        rows = [r for r in incident['scores'] if r['axis'] == 0]
+        np.testing.assert_allclose([r['raw_score'] for r in rows], expected)
+        np.testing.assert_allclose([r['raw_rank'] for r in rows], percentiles(expected))
+        assert [r['observed_nodes'] for r in rows] == [1] * 4
+        assert [r['observed_edges'] for r in rows] == [0, 1, 1, 1]
+        np.testing.assert_allclose([r['raw_score'] for r in internal['scores'] if r['axis'] == 0],
+                                   data['term_contributions'][0, :, 0])
+    assert all(h['nodes'][0]['index'] == 0 and len(h['nodes']) == 1 for h in incident['hotspots'])
+    missing = project_benchmark(directory, [2], edge_mode='internal')
+    assert missing['scores'][0]['raw_score'] is None
+    assert missing['scores'][0]['common_score'] is None
+    assert not missing['pcoa']['available']
+    for selection in ([], [-1], [3]):
+        with pytest.raises(ValueError, match='valid residues'):
+            project_benchmark(directory, selection)
+
+
+def test_projection_term_modes_recompute_scores_and_preserve_artifacts(store):
+    from phase.analysis.experimental_benchmark import project_benchmark
+    meta = run(store)
+    directory = store.root / 'analyses' / 'experimental_structure_benchmark' / meta['analysis_id']
+    before = {p.name: p.read_bytes() for p in directory.iterdir()}
+    nodes = project_benchmark(directory, term_mode='nodes')
+    edges = project_benchmark(directory, term_mode='edges')
+    both = project_benchmark(directory)
+    assert nodes['projection']['node_count'] == 3
+    assert nodes['projection']['edge_count'] == 0
+    assert edges['projection']['node_count'] == 0
+    assert edges['projection']['selected_residue_count'] == 3
+    assert all(not h['edges'] for h in nodes['hotspots'])
+    assert all(not h['nodes'] for h in edges['hotspots'])
+    with np.load(directory / 'analysis.npz') as data:
+        for row in nodes['scores']:
+            state = list(data['state_ids']).index(row['state_id'])
+            expected = np.nansum(data['term_contributions'][row['axis'], state, :3])
+            assert row['raw_score'] == pytest.approx(expected)
+            assert row['observed_edges'] == 0
+    for node, edge, total in zip(nodes['scores'], edges['scores'], both['scores']):
+        assert edge['observed_nodes'] == 0
+        # An axis with no couplings has no supported edge-only score, not zero.
+        if edge['raw_score'] is not None:
+            assert total['raw_score'] == pytest.approx(node['raw_score'] + edge['raw_score'])
+        if edge['common_score'] is not None:
+            assert total['common_score'] == pytest.approx(node['common_score'] + edge['common_score'])
+    empty = project_benchmark(directory, [0], edge_mode='internal', term_mode='edges')
+    assert all(r['raw_score'] is None and r['common_score'] is None for r in empty['scores'])
+    assert not empty['pcoa']['available']
+    missing = project_benchmark(directory, [2], term_mode='edges')
+    assert missing['scores'][0]['raw_score'] is None
+    with pytest.raises(ValueError, match='both, nodes or edges'):
+        project_benchmark(directory, term_mode='invalid')
+    assert before == {p.name: p.read_bytes() for p in directory.iterdir()}
+
+
+def test_saved_selection_resolver_preserves_or_blocks_and_reference_numbering():
+    from phase.common.residue_selections import selected_residue_indices_from_setup
+    keys = ['res_2_SER', 'res_3_ALA', 'res_10_TYR', 'res_11_GLY']
+    payload = {'blocks': [{'start': 3, 'end': 2}, {'residue_keys': ['res_10_TYR']},
+                           {'residue_indices': [3, 900, 'invalid']}]}
+    assert selected_residue_indices_from_setup(payload, keys) == {0, 1, 2, 3}
+
+
 def test_label_schemes_are_persistent_and_snapshot_independent(store):
     _, _, _, scheme = scientific_fixture()
     saved = save_scheme(store, 'p', 's', scheme)

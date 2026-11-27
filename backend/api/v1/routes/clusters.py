@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Uplo
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from phase.io.residue_names import residue_names_for_keys
+from phase.common.residue_selections import selected_residue_indices_from_setup as _selected_residue_indices_from_setup
 
 import numpy as np
 
@@ -316,53 +317,6 @@ def _load_residue_selection_setup(project_id: str, system_id: str, cluster_id: s
     result.setdefault("name", str(obj.get("name") or sid))
     result.setdefault("setup_id", sid)
     return result
-
-
-def _selected_residue_indices_from_setup(payload: dict[str, Any], residue_keys: list[str]) -> set[int]:
-    key_to_idx = {str(k): i for i, k in enumerate(residue_keys)}
-    resid_to_idx: dict[int, int] = {}
-    for i, key in enumerate(residue_keys):
-        resid = _resid_from_key(str(key))
-        if resid is not None and resid not in resid_to_idx:
-            resid_to_idx[resid] = i
-    selected: set[int] = set()
-    blocks = payload.get("blocks") if isinstance(payload.get("blocks"), list) else []
-    for block in blocks:
-        if not isinstance(block, dict):
-            continue
-        for raw in block.get("residue_indices") or []:
-            try:
-                idx = int(raw)
-            except Exception:
-                continue
-            if 0 <= idx < len(residue_keys):
-                selected.add(idx)
-        for raw in block.get("residue_keys") or []:
-            idx = key_to_idx.get(str(raw))
-            if idx is not None:
-                selected.add(idx)
-        for raw in block.get("residues") or []:
-            try:
-                resid = int(raw)
-            except Exception:
-                continue
-            idx = resid_to_idx.get(resid)
-            if idx is not None:
-                selected.add(idx)
-        start = block.get("start")
-        end = block.get("end")
-        if start is not None and end is not None:
-            try:
-                a, b = int(start), int(end)
-            except Exception:
-                continue
-            if a > b:
-                a, b = b, a
-            for resid in range(a, b + 1):
-                idx = resid_to_idx.get(resid)
-                if idx is not None:
-                    selected.add(idx)
-    return selected
 
 
 def _regional_delta_energy(

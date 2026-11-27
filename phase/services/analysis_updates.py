@@ -1,0 +1,165 @@
+"""Lightweight state coverage and reproducible extensions of saved analyses."""
+from copy import deepcopy
+import hashlib
+import json
+from pathlib import Path
+import uuid
+
+
+KINDS = {'delta_energy', 'endpoint_frustration', 'model_pair_hotspots', 'experimental_structure_benchmark'}
+
+
+def analysis_directory(store, project, system, cluster, kind, identifier):
+    if kind not in KINDS:
+        raise ValueError('This analysis type does not support state updates.')
+    identifier = str(uuid.UUID(identifier))
+    entry = store.get_cluster_entry(project, system, cluster)
+    path = store.resolve_path(project, system, entry['path'])
+    root = path if path.is_dir() else path.parent
+    return root / 'analyses' / kind / identifier
+
+
+def read_source(directory):
+    raw = (Path(directory) / 'analysis_metadata.json').read_bytes()
+    return json.loads(raw), hashlib.sha256(raw).hexdigest()
+
+
+def coverage_for_analysis(metadata, states, samples):
+    kind = metadata['analysis_type']
+    if kind == 'model_pair_hotspots' and metadata.get('mode') == 'parameter':
+        return {'missing_states': [], 'included_state_ids': [],
+                'not_applicable': 'Parameter-only hotspots do not evaluate states.'}
+    by_state = {}
+    for sample in samples:
+        state_id = sample.get('state_id') or (sample.get('params') or {}).get('state_id')
+        if sample.get('type') == 'md_eval' and state_id:
+            by_state.setdefault(str(state_id), []).append(sample)
+    selected = set(metadata.get('sample_ids') or (metadata.get('summary') or {}).get('sample_ids') or [])
+    if kind == 'experimental_structure_benchmark':
+        included = set(metadata.get('state_ids') or [])
+    else:
+        included = {sid for sid, entries in by_state.items() if any(s['sample_id'] in selected for s in entries)}
+        included.update(str(s['state_id']) for s in metadata.get('samples', [])
+                        if s.get('state_id') and s.get('sample_id') in selected)
+    missing = []
+    for sid, state in sorted(states.items(), key=lambda item: item[1].name.casefold()):
+        frames = int(getattr(state, 'n_frames', 0) or 0)
+        if sid in included or (kind == 'experimental_structure_benchmark' and frames > 1):
+            continue
+        entries = by_state.get(sid, [])
+        reason = None
+        if len(entries) > 1:
+            reason = 'Multiple assigned MD samples: select the intended sample in a new analysis.'
+        elif kind == 'experimental_structure_benchmark' and frames != 1:
+            reason = 'Build descriptors for this PDB-only state first.'
+        elif not entries and (not getattr(state, 'descriptor_file', None) or frames < 1):
+            reason = 'Build descriptors and assign this state first.'
+        missing.append({'state_id': sid, 'name': state.name, 'n_frames': frames,
+                        'sample_id': entries[0]['sample_id'] if len(entries) == 1 else None,
+                        'needs_assignment': not entries, 'eligible': reason is None, 'reason': reason})
+    return {'missing_states': missing, 'included_state_ids': sorted(included)}
+
+
+def list_state_coverage(store, project, system, cluster):
+    states = store.get_system(project, system).states
+    samples = store.list_samples(project, system, cluster)
+    entry = store.get_cluster_entry(project, system, cluster)
+    path = store.resolve_path(project, system, entry['path'])
+    root = path if path.is_dir() else path.parent
+    results = []
+    for kind in sorted(KINDS):
+        for directory in sorted((root / 'analyses' / kind).glob('*')):
+            if not (directory / 'analysis_metadata.json').is_file():
+                continue
+            try:
+                metadata, revision = read_source(directory)
+                metadata = {**metadata, 'analysis_type': kind}
+                coverage = coverage_for_analysis(metadata, states, samples)
+                results.append({'analysis_id': directory.name, 'analysis_type': kind,
+                                'source_revision': revision, **coverage})
+            except (ValueError, KeyError, TypeError) as exc:
+                results.append({'analysis_id': directory.name, 'analysis_type': kind,
+                                'missing_states': [], 'error': str(exc)})
+    return {'analyses': results}
+
+
+def prepare_update(store, project, system, cluster, kind, identifier, state_ids, revision):
+    directory = analysis_directory(store, project, system, cluster, kind, identifier)
+    metadata, current = read_source(directory)
+    if current != revision:
+        raise ValueError('Analysis changed. Refresh the state coverage before updating.')
+    if kind != 'experimental_structure_benchmark':
+        original = metadata.get('sample_ids') or (metadata.get('summary') or {}).get('sample_ids')
+        if not original:
+            raise ValueError('Original sample inputs are not recorded. Create a new analysis instead.')
+        available = {s['sample_id'] for s in store.list_samples(project, system, cluster)}
+        if not set(original) <= available:
+            raise ValueError('An original sample was deleted. Create a new analysis with valid inputs instead.')
+    coverage = coverage_for_analysis({**metadata, 'analysis_type': kind},
+        store.get_system(project, system).states, store.list_samples(project, system, cluster))
+    candidates = {s['state_id']: s for s in coverage['missing_states'] if s['eligible']}
+    if not state_ids or len(set(state_ids)) != len(state_ids) or not set(state_ids) <= set(candidates):
+        raise ValueError('Choose distinct, eligible states missing from this analysis.')
+    return metadata, [candidates[sid] for sid in state_ids]
+
+
+def execute_update(store, project, system, cluster, kind, identifier, state_ids, revision, progress):
+    metadata, added = prepare_update(store, project, system, cluster, kind, identifier, state_ids, revision)
+    # Assignment happens in this same job, never as nested RQ jobs (one worker is enough).
+    added_samples = []
+    for i, state in enumerate(added):
+        progress(f"Preparing {state['name']}", i, len(added) + 1)
+        sample_id = state['sample_id']
+        if not sample_id:
+            from phase.workflows.clustering import evaluate_state_with_models
+            sample = evaluate_state_with_models(project, system, cluster, state['state_id'], store=store, workers=1)
+            store.save_sample_entry(project, system, cluster, sample['sample_id'], sample)
+            sample_id = sample['sample_id']
+        added_samples.append(sample_id)
+
+    if kind == 'experimental_structure_benchmark':
+        from phase.analysis.experimental_benchmark import run_experimental_benchmark
+        params = deepcopy(metadata['parameters'])
+        params.update(state_ids=list(dict.fromkeys(metadata['state_ids'] + state_ids)),
+                      label_scheme=deepcopy(metadata['label_scheme_snapshot']), name=metadata.get('name'))
+        if params.get('hotspots_mode') == 'ensemble':
+            from phase.potts.hotspots import suggested_references
+            samples = store.list_samples(project, system, cluster)
+            models = {m['model_id']: m for m in store.list_potts_models(project, system, cluster)}
+            reference_pool = set(metadata['sample_ids']) - set(params.get('state_samples', {}).values())
+            for contrast in params['contrasts']:
+                for side in ('a', 'b'):
+                    if contrast.get(f'reference_{side}') is None:
+                        mid = contrast[f'model_{side}_id']
+                        refs = [sid for sid in suggested_references(models[mid], samples) if sid in reference_pool]
+                        if not refs:
+                            raise ValueError('Original benchmark reference groups cannot be recovered. Run a new benchmark with explicit references.')
+                        contrast[f'reference_{side}'] = refs
+        params.setdefault('state_samples', {}).update(dict(zip(state_ids, added_samples)))
+        # Preserve the original annotation snapshot; new structures may remain unlabelled.
+        return run_experimental_benchmark(project, system, cluster, store=store,
+                                          progress_callback=progress, **params)
+
+    selected = list(dict.fromkeys((metadata.get('sample_ids') or metadata.get('summary', {}).get('sample_ids') or []) + added_samples))
+    available = {s['sample_id'] for s in store.list_samples(project, system, cluster)}
+    if not set(selected) <= available:
+        raise ValueError('An original sample was deleted. Create a new analysis with valid inputs instead.')
+    if kind == 'model_pair_hotspots':
+        from phase.potts.hotspots import run_hotspot_analysis
+        return run_hotspot_analysis(project, system, cluster, store=store,
+            model_a_id=metadata['model_a_id'], model_b_id=metadata['model_b_id'], mode=metadata['mode'],
+            reference_a=metadata['reference_sample_ids_a'], reference_b=metadata['reference_sample_ids_b'],
+            sample_ids=selected, block_length=metadata['block_length'], bootstrap=metadata['bootstrap'],
+            seed=metadata['seed'], progress_callback=progress)
+
+    from phase.potts.analysis_run import upsert_delta_energy_analysis, upsert_endpoint_frustration_analysis
+    params = dict(project_id=project, system_id=system, cluster_id=cluster,
+                  model_a_ref=metadata['model_a_id'], model_b_ref=metadata['model_b_id'], sample_ids=selected,
+                  md_label_mode=metadata.get('md_label_mode', 'assigned'),
+                  drop_invalid=metadata.get('drop_invalid', True), n_workers=1, progress_callback=progress)
+    if kind == 'delta_energy':
+        output = upsert_delta_energy_analysis(**params, frame_limits=metadata.get('frame_limits'),
+                                             seed=metadata.get('seed', 0), energy_bins=metadata.get('energy_bins', 80))
+    else:
+        output = upsert_endpoint_frustration_analysis(**params, top_k_edges=metadata.get('top_k_edges', 2000))
+    return output['metadata']

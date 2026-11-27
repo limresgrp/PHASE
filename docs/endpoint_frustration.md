@@ -7,6 +7,27 @@ This analysis compares one or more clustered trajectories against a fixed pair o
 
 It stores commitment and local frustration outputs for every selected sample. Delta-energy distributions can be run as a separate analysis from the same web page or from `phase_console`.
 
+## Include Newly Added States
+
+In the model-pair web page, **State coverage** shows states absent from each
+analysis on the current tab. Click **Review & update**, select missing states,
+and submit a background update. Existing samples, endpoint order and stored
+settings are preserved; new states are added, never substituted for old inputs.
+Use **Check** to refresh after adding or building a state in another page.
+
+Build descriptors first. A missing cluster assignment is created within the same
+job using one process; a single RQ worker is sufficient. Ambiguous assignments
+are flagged instead of choosing an arbitrary sample. New trajectories use all
+frames, while existing delta-energy random frame limits and seed are retained.
+No Potts fitting is repeated. Endpoint-frustration normalization is recomputed
+using the extended ensemble set, so its normalized values can change.
+
+The updated analysis is selected when ready. Delta-energy may create a new
+result for the extended sample set; endpoint-frustration uses its normal upsert
+behavior. All settings come from the selected saved analysis, not the controls
+for running a new one. Presence checks do not detect modified data under an
+already included state ID.
+
 ## Commitment
 
 Commitment measures which endpoint is locally preferred by the delta parameters:

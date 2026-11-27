@@ -8,6 +8,7 @@ import ErrorMessage from '../components/common/ErrorMessage';
 import HelpDrawer from '../components/common/HelpDrawer';
 import ModelPairBatchOptions from '../components/common/ModelPairBatchOptions';
 import { modelPairs, submitModelPairs, fetchPairJobStatus } from '../utils/modelPairs';
+import AnalysisStateUpdates from '../components/common/AnalysisStateUpdates';
 import EnergyDistributionPlot, {
   EnergySeriesSelectorButton,
   buildEnergyDistributionPlot,
@@ -1332,6 +1333,7 @@ export default function DeltaEvalPage() {
 
           <div className="border-t border-gray-700 pt-4 space-y-2">
             <h3 className="text-sm font-semibold text-white">Available analyses</h3>
+            {!!matchingAnalyses.length && <AnalysisStateUpdates projectId={projectId} systemId={systemId} clusterId={selectedClusterId} analyses={matchingAnalyses} onUpdated={async (metadata) => { analysisDataCacheRef.current = {}; await loadAnalyses(); if (metadata?.analysis_id) setSelectedAnalysisId(metadata.analysis_id); }} />}
             {analysesError ? <ErrorMessage message={analysesError} /> : null}
             <div className="space-y-2 max-h-72 overflow-auto pr-1">
               {matchingAnalyses.map((analysis) => {

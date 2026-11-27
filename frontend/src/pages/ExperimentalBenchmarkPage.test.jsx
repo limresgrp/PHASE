@@ -21,6 +21,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   projects.fetchSystem.mockResolvedValue({ metastable_clusters: [{ cluster_id: 'c', path: 'cluster.npz', name: 'Cluster' }] });
   projects.fetchClusterAnalyses.mockResolvedValue({ analyses: [{ analysis_id: 'saved', name: 'Saved benchmark', state_ids: ['s1', 's2'], parameters: { contrasts: [{}] } }] });
+  projects.fetchClusterUiSetups.mockResolvedValue({ setups: [{ setup_id: 'region', name: 'Helix 6' }] });
   api.requestJSON.mockImplementation((url) => Promise.resolve(url.includes('/context') ? choices : url.includes('/analyses/saved') ? { metadata: { name: 'Immutable benchmark' } } : { job_id: 'queued' }));
   jobs.fetchJobStatus.mockImplementation(() => new Promise(() => {}));
 });
@@ -44,6 +45,19 @@ test('run hyperparameters stay in the popup and submit a background benchmark', 
   fireEvent.click(within(dialog).getByRole('button', { name: 'Run benchmark' }));
   await waitFor(() => expect(api.requestJSON).toHaveBeenCalledWith(expect.stringMatching(/experimental-benchmarks\/analyses$/), expect.objectContaining({ method: 'POST', body: expect.objectContaining({ state_ids: ['s1', 's2'], scheme_id: 'labels', fingerprint_mode: 'standardized' }) })));
 });
+
+test('saved regional scope and edge mode request derived results and can restore whole protein', async () => {
+  page('/projects/p/systems/s/experimental_benchmarks/saved?cluster_id=c');
+  await screen.findByTestId('results');
+  await screen.findByRole('option', { name: 'Helix 6' });
+  fireEvent.change(screen.getByLabelText('Saved residue selection'), { target: { value: 'region' } });
+  await waitFor(() => expect(api.requestJSON).toHaveBeenCalledWith(expect.stringMatching(/residue_selection_setup_id=region&edge_mode=incident/)));
+  fireEvent.change(screen.getByLabelText('Interactions'), { target: { value: 'internal' } });
+  await waitFor(() => expect(api.requestJSON).toHaveBeenCalledWith(expect.stringMatching(/residue_selection_setup_id=region&edge_mode=internal/)));
+  fireEvent.change(screen.getByLabelText('Saved residue selection'), { target: { value: '' } });
+  await screen.findByTestId('results');
+  expect(api.requestJSON.mock.calls.at(-1)[0]).toMatch(/analyses\/saved\?cluster_id=c$/);
+});
 test('annotation editor uses explicit ordinal ordering and saves labels separately', async () => {
   page(); await screen.findByText('Saved benchmark');
   fireEvent.click(screen.getByRole('button', { name: /Label schemes/ }));
@@ -51,4 +65,19 @@ test('annotation editor uses explicit ordinal ordering and saves labels separate
   fireEvent.change(within(dialog).getByLabelText('Load scheme'), { target: { value: 'labels' } });
   fireEvent.click(within(dialog).getByRole('button', { name: 'Save scheme' }));
   await waitFor(() => expect(api.requestJSON).toHaveBeenCalledWith(expect.stringMatching(/label-schemes\/labels$/), expect.objectContaining({ method: 'PUT', body: expect.objectContaining({ categories: ['arbitrary-low', 'arbitrary-high'], labels: { s1: 'arbitrary-low', s2: 'arbitrary-high' } }) })));
+});
+
+test('energy term selector works without a region and preserves regional edge policy', async () => {
+  page('/projects/p/systems/s/experimental_benchmarks/saved?cluster_id=c');
+  await screen.findByTestId('results');
+  fireEvent.change(screen.getByLabelText('Energy terms'), { target: { value: 'nodes' } });
+  await waitFor(() => expect(api.requestJSON).toHaveBeenCalledWith(expect.stringMatching(/cluster_id=c&term_mode=nodes$/)));
+  await screen.findByRole('option', { name: 'Helix 6' });
+  fireEvent.change(screen.getByLabelText('Saved residue selection'), { target: { value: 'region' } });
+  expect(screen.queryByLabelText('Interactions')).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('Energy terms'), { target: { value: 'edges' } });
+  fireEvent.change(screen.getByLabelText('Interactions'), { target: { value: 'internal' } });
+  await waitFor(() => expect(api.requestJSON).toHaveBeenCalledWith(expect.stringMatching(/residue_selection_setup_id=region&edge_mode=internal&term_mode=edges$/)));
+  fireEvent.change(screen.getByLabelText('Energy terms'), { target: { value: 'both' } });
+  await waitFor(() => expect(api.requestJSON).toHaveBeenCalledWith(expect.stringMatching(/residue_selection_setup_id=region&edge_mode=internal$/)));
 });

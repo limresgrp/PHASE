@@ -6,6 +6,7 @@ from fastapi import APIRouter
 
 from backend.api.v1.routes import (
     analysis,
+    analysis_updates,
     clusters,
     descriptors,
     distances,
@@ -33,5 +34,6 @@ api_router.include_router(experimental_benchmarks.router)
 api_router.include_router(metastable.router)
 api_router.include_router(clusters.router)
 api_router.include_router(analysis.router)
+api_router.include_router(analysis_updates.router)
 api_router.include_router(jobs.router)
 api_router.include_router(results.router)

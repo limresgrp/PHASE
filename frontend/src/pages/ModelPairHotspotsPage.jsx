@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { CircleHelp, Info, Plus, Trash2, X } from 'lucide-react';
 import HelpDrawer from '../components/common/HelpDrawer';
+import AnalysisStateUpdates from '../components/common/AnalysisStateUpdates';
 import HotspotStructure from '../components/visualization/HotspotStructure';
 import { requestJSON } from '../api/client';
 import { fetchSystem, fetchClusterAnalyses, fetchClusterAnalysisData, deleteClusterAnalysis, fetchClusterUiSetups } from '../api/projects';
@@ -183,6 +184,7 @@ export default function ModelPairHotspotsPage() {
         <h2 className="font-semibold">Available analyses</h2>{analyses.map((a) => <div key={a.analysis_id} className={`rounded border p-2 ${analysisId === a.analysis_id ? 'border-cyan-500' : 'border-gray-700'}`}>
           <button className="w-full break-words text-left text-sm" onClick={() => setAnalysisId(a.analysis_id)}>{a.name || a.analysis_id}<span className="block text-xs text-gray-400">{a.mode} · {a.created_at?.slice(0, 10)}</span></button>
           <div className="mt-2 flex justify-end gap-3"><button title="Analysis metadata" onClick={() => setInfo(a)}><Info size={16} /></button><button title="Delete analysis" onClick={() => remove(a)}><Trash2 size={16} /></button></div></div>)}
+        {!!analyses.length && <AnalysisStateUpdates projectId={projectId} systemId={systemId} clusterId={clusterId} analyses={analyses} onUpdated={(metadata) => { setRevision((v) => v + 1); if (metadata?.analysis_id) setAnalysisId(metadata.analysis_id); }} />}
         {!analyses.length && <p className="text-sm text-gray-400">No hotspot analyses yet.</p>}
         {payload && <><h2 className="font-semibold">Display filters</h2>
           <label className="block text-xs">Ranking metric<select className={`${input} w-full`} value={metric} onChange={(e) => setMetric(e.target.value)}><option value="parameter_rms">Parameter contrast (RMS)</option>{ensemble && <option value="separation">Ensemble separation</option>}</select></label>

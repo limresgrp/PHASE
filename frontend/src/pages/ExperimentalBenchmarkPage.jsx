@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import AnalysisStateUpdates from '../components/common/AnalysisStateUpdates';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { CircleHelp, Download, Info, Plus, Tags, Trash2, X } from 'lucide-react';
 import { requestJSON } from '../api/client';
-import { fetchSystem, fetchClusterAnalyses, deleteClusterAnalysis } from '../api/projects';
+import { fetchSystem, fetchClusterAnalyses, deleteClusterAnalysis, fetchClusterUiSetups } from '../api/projects';
 import { fetchJobStatus } from '../api/jobs';
 import HelpDrawer from '../components/common/HelpDrawer';
 import ExperimentalBenchmarkResults from '../components/visualization/ExperimentalBenchmarkResults';
@@ -33,6 +34,9 @@ export default function ExperimentalBenchmarkPage() {
   const [scheme, setScheme] = useState(blankScheme), [form, setForm] = useState(defaults);
   const [busy, setBusy] = useState(false), [revision, setRevision] = useState(0);
   const [job, setJob] = useState(null), [status, setStatus] = useState(null);
+  const [selections, setSelections] = useState([]), [selectionId, setSelectionId] = useState('');
+  const [edgeMode, setEdgeMode] = useState('incident');
+  const [termMode, setTermMode] = useState('both');
   const clusters = useMemo(() => (system?.metastable_clusters || []).filter((c) => c.path), [system]);
   const clusterId = chosenCluster || clusters[0]?.cluster_id || '';
   const page = `/projects/${encodeURIComponent(projectId)}/systems/${encodeURIComponent(systemId)}/experimental_benchmarks`;
@@ -53,14 +57,26 @@ export default function ExperimentalBenchmarkPage() {
     return () => { active = false; };
   }, [api, projectId, systemId, clusterId, revision]);
   useEffect(() => {
+    setSelections([]); setSelectionId(''); setEdgeMode('incident'); setTermMode('both');
+    if (!clusterId) return undefined;
+    let active = true;
+    fetchClusterUiSetups(projectId, systemId, clusterId, { setupType: 'residue_selection' })
+      .then((value) => { if (active) setSelections(value.setups || []); })
+      .catch((e) => { if (active) setError(e.message); });
+    return () => { active = false; };
+  }, [projectId, systemId, clusterId]);
+  useEffect(() => {
     setResult(null);
     if (!analysisId || !clusterId) return undefined;
-    let active = true; setLoading(true);
-    requestJSON(`${api}/analyses/${encodeURIComponent(analysisId)}?cluster_id=${encodeURIComponent(clusterId)}`)
+    let active = true; setLoading(true); setError('');
+    const query = new URLSearchParams({ cluster_id: clusterId });
+    if (selectionId) { query.set('residue_selection_setup_id', selectionId); query.set('edge_mode', edgeMode); }
+    if (termMode !== 'both') query.set('term_mode', termMode);
+    requestJSON(`${api}/analyses/${encodeURIComponent(analysisId)}?${query}`)
       .then((value) => { if (active) setResult(value); }).catch((e) => { if (active) setError(e.message); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [api, analysisId, clusterId]);
+  }, [api, analysisId, clusterId, selectionId, edgeMode, termMode]);
   useEffect(() => {
     if (!job) return undefined;
     let active = true, timer;
@@ -132,8 +148,23 @@ export default function ExperimentalBenchmarkPage() {
     {(job || status) && <section className={panel}><p>{status?.meta?.status || status?.status || 'Queued'} ({status?.meta?.progress || 0}%)</p><progress max="100" value={status?.meta?.progress || 0} className="w-full" /></section>}
     <div className="grid items-start gap-4 lg:grid-cols-[260px_minmax(0,1fr)]"><aside className={`${panel} space-y-4`}><label className="block text-sm">Cluster<select className={`${input} mt-1 w-full`} value={clusterId} onChange={(e) => { setChosenCluster(e.target.value); navigate(`${page}?cluster_id=${e.target.value}`); }}><option value="">Choose cluster</option>{clusters.map((c) => <option key={c.cluster_id} value={c.cluster_id}>{c.name || c.cluster_id}</option>)}</select></label><h2 className="font-semibold">Immutable benchmark results</h2>
       {analyses.map((a) => <div key={a.analysis_id} className={`rounded border p-2 ${analysisId === a.analysis_id ? 'border-cyan-500' : 'border-gray-700'}`}><button className="w-full break-words text-left text-sm" onClick={() => navigate(`${page}/${a.analysis_id}?cluster_id=${clusterId}`)}>{a.name}<span className="block text-xs text-gray-400">{a.state_ids?.length} structures · {a.parameters?.contrasts?.length} contrasts<br />{a.created_at?.slice(0, 10)}</span></button><div className="mt-2 flex justify-end gap-3"><button title="Benchmark metadata" onClick={() => setInfo(a)}><Info size={16} /></button><button title="Delete benchmark" onClick={() => remove(a)}><Trash2 size={16} /></button></div></div>)}
+      {!!analyses.length && <AnalysisStateUpdates projectId={projectId} systemId={systemId} clusterId={clusterId} analyses={analyses} onUpdated={(metadata) => { refresh(); if (metadata?.analysis_id) navigate(`${page}/${metadata.analysis_id}?cluster_id=${encodeURIComponent(clusterId)}`); }} />}
       {!analyses.length && <p className="text-sm text-gray-400">No benchmark results yet.</p>}
-    </aside><main className="min-w-0 space-y-4">{loading && <p>Loading benchmark summaries...</p>}{result ? <><a className="inline-flex items-center gap-2 rounded bg-blue-700 px-3 py-2 text-sm text-white" href={`/api/v1${api}/analyses/${analysisId}/download?cluster_id=${encodeURIComponent(clusterId)}`}><Download size={16} /> Download CSV / JSON / NPZ bundle</a><ExperimentalBenchmarkResults key={analysisId} result={result} /></> : !loading && <section className={panel}>Select an existing result or create a benchmark. Use PDB-only states with a single assigned categorical frame. Missing residues remain masked. Label schemes are independent system-level analysis annotations.</section>}</main></div>
+    </aside><main className="min-w-0 space-y-4">
+      {analysisId && <section className={`${panel} space-y-3`}>
+        <h2 className="font-semibold">Residue scope</h2>
+        <div className="flex flex-wrap gap-4"><label className="text-sm">Saved residue selection<select className={`${input} ml-2`} value={selectionId} onChange={(e) => setSelectionId(e.target.value)}><option value="">Whole protein</option>{selections.map((s) => <option key={s.setup_id} value={s.setup_id}>{s.name}</option>)}</select></label>
+          <label className="text-sm">Energy terms<select className={`${input} ml-2`} value={termMode} onChange={(e) => setTermMode(e.target.value)}><option value="both">Nodes + edges</option><option value="nodes">Nodes only</option><option value="edges">Edges only</option></select></label>
+          {selectionId && termMode !== 'nodes' && <label className="text-sm">Interactions<select className={`${input} ml-2`} value={edgeMode} onChange={(e) => setEdgeMode(e.target.value)}><option value="incident">Touching selected residues</option><option value="internal">Both residues selected</option></select></label>}
+        </div>
+        <p className="text-xs text-gray-400">Energies, ranks, statistics and fingerprint maps are recalculated using only the chosen region and energy terms, in the original zero-sum gauge. No fitting or assignment is rerun; the original benchmark stays unchanged. Each edge is counted once. Hotspot scores retain their original per-term definitions and are filtered to this scope.</p>
+        {!selections.length && <p className="text-xs text-gray-400">Create a saved residue selection in the structure/selection workspace for this cluster.</p>}
+      </section>}
+      {loading && <p>Loading benchmark summaries...</p>}{result ? <><a className="inline-flex items-center gap-2 rounded bg-blue-700 px-3 py-2 text-sm text-white" href={`/api/v1${api}/analyses/${analysisId}/download?cluster_id=${encodeURIComponent(clusterId)}`}><Download size={16} /> Download CSV / JSON / NPZ bundle (original whole protein)</a>{result.projection && <button className={input} onClick={() => {
+        const url = URL.createObjectURL(new Blob([JSON.stringify(result, null, 2)], { type: 'application/json' }));
+        const link = document.createElement('a'); link.href = url; link.download = `benchmark-${analysisId}-${selectionId || 'whole-protein'}-${edgeMode}-${termMode}.json`;
+        document.body.appendChild(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 0);
+      }}>Download filtered view (JSON)</button>}<ExperimentalBenchmarkResults key={`${analysisId}:${selectionId}:${edgeMode}:${termMode}`} result={result} /></> : !loading && <section className={panel}>Select an existing result or create a benchmark. Use PDB-only states with a single assigned categorical frame. Missing residues remain masked. Label schemes are independent system-level analysis annotations.</section>}</main></div>
     <HelpDrawer open={help} onClose={() => setHelp(false)} title="Experimental Structure Benchmark" docPath="/docs/experimental_structure_benchmark.md" />
     {info && <Overlay title="Benchmark metadata" onClose={() => setInfo(null)}><pre className="whitespace-pre-wrap break-words text-xs">{JSON.stringify(info, null, 2)}</pre></Overlay>}
     {editor && <Overlay title="System-level label schemes" onClose={() => setEditor(false)}><div className="space-y-4"><p className="text-sm text-gray-400">Analysis annotations only: no state names or identities are modified. Changing/deleting a scheme does not change saved benchmarks. For ordinal schemes, category order is explicitly the order entered, never inferred from category names.</p>

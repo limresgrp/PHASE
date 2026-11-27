@@ -101,6 +101,38 @@ def test_cleanup_references_models_states_and_samples_but_not_deleted_label_sche
     assert _analysis_is_orphan(metadata, {'sample'}, {'a', 'b'}, set())
 
 
+def test_regional_result_uses_saved_selection_and_rejects_invalid_requests(client):
+    http, _, store = client
+    meta = run(store)
+    directory = store.root / 'analyses' / 'experimental_structure_benchmark' / meta['analysis_id']
+    selections = store.root / 'ui_setups'; selections.mkdir()
+    (selections / 'helix.json').write_text(json.dumps({'setup_type': 'residue_selection', 'name': 'Helix',
+        'payload': {'blocks': [{'residue_keys': ['res_2_SER']}]}}))
+    url = BASE + f"/analyses/{meta['analysis_id']}?cluster_id=c"
+    response = http.get(url + '&residue_selection_setup_id=helix')
+    assert response.status_code == 200, response.text
+    derived = response.json()
+    assert derived['projection']['node_count'] == 1
+    assert derived['projection']['edge_count'] == 2
+    assert derived['projection']['selection']['name'] == 'Helix'
+    assert http.get(url + '&residue_selection_setup_id=helix&edge_mode=internal').json()['projection']['edge_count'] == 0
+    assert 'projection' not in http.get(url).json()
+    assert 'projection' not in json.loads((directory / 'summary.json').read_text())
+    for mode, count in [('nodes', 'edge_count'), ('edges', 'node_count')]:
+        projected = http.get(url + f'&term_mode={mode}')
+        assert projected.status_code == 200, projected.text
+        assert projected.json()['projection']['term_mode'] == mode
+        assert projected.json()['projection'][count] == 0
+    assert http.get(url + '&term_mode=invalid').status_code == 422
+    only_edges = http.get(url + '&residue_selection_setup_id=helix&edge_mode=internal&term_mode=edges').json()
+    assert all(r['raw_score'] is None for r in only_edges['scores'])
+    assert http.get(url + '&residue_selection_setup_id=missing').status_code == 404
+    assert http.get(url + '&residue_selection_setup_id=../outside').status_code == 400
+    assert http.get(url + '&residue_selection_setup_id=helix&edge_mode=invalid').status_code == 422
+    (selections / 'empty.json').write_text(json.dumps({'setup_type': 'residue_selection', 'payload': {}}))
+    assert http.get(url + '&residue_selection_setup_id=empty').status_code == 400
+
+
 def test_arbitrary_annotation_identifiers_do_not_become_scientific_state_dependencies():
     metadata = {'analysis_type': 'experimental_structure_benchmark', 'state_ids': ['kept'],
                 'label_scheme_snapshot': {'labels': {'state_ids': 'arbitrary annotation', 'removed-unselected-state': 'label'}}}
