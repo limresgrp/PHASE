@@ -1,9 +1,14 @@
 """Lightweight state coverage and reproducible extensions of saved analyses."""
 from copy import deepcopy
+from datetime import datetime, timezone
+import fcntl
 import hashlib
 import json
 from pathlib import Path
+import tempfile
 import uuid
+
+from phase.services.project_store import _write_json
 
 
 KINDS = {'delta_energy', 'endpoint_frustration', 'model_pair_hotspots', 'experimental_structure_benchmark'}
@@ -104,6 +109,47 @@ def prepare_update(store, project, system, cluster, kind, identifier, state_ids,
 
 
 def execute_update(store, project, system, cluster, kind, identifier, state_ids, revision, progress):
+    """Build off to the side, then replace the selected result with rollback on error."""
+    original, _ = prepare_update(store, project, system, cluster, kind, identifier, state_ids, revision)
+    destination = analysis_directory(store, project, system, cluster, kind, identifier)
+    cluster_dir = destination.parents[2]
+    with tempfile.TemporaryDirectory(prefix='.analysis-update-', dir=cluster_dir) as temporary:
+        staged = Path(temporary) / identifier
+        _compute_update(store, project, system, cluster, kind, identifier, state_ids, revision, progress, staged)
+        metadata, _ = read_source(staged)
+        if metadata.get('analysis_id') != identifier or not (staged / 'analysis.npz').is_file():
+            raise ValueError('Updated analysis is incomplete or has a different ID.')
+        metadata.update(created_at=original.get('created_at') or metadata.get('created_at'),
+                        updated_at=datetime.now(timezone.utc).isoformat())
+        if original.get('name'):
+            metadata['name'] = original['name']
+        if kind == 'experimental_structure_benchmark':
+            metadata['immutable'] = False
+        _write_json(staged / 'analysis_metadata.json', metadata)
+        if (staged / 'summary.json').is_file():
+            summary = json.loads((staged / 'summary.json').read_text())
+            summary['metadata'] = metadata
+            _write_json(staged / 'summary.json', summary)
+        if (staged / 'provenance.json').is_file():
+            _write_json(staged / 'provenance.json', metadata)
+        progress('Replacing saved analysis', 1, 1)
+        # Serialize publishers and reject jobs computed from a now-stale snapshot.
+        # The old directory is retained until the complete replacement is installed.
+        with (cluster_dir / f'.analysis-update-{kind}-{identifier}.lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if read_source(destination)[1] != revision:
+                raise ValueError('Analysis changed while updating. Refresh and retry.')
+            backup = Path(temporary) / 'previous'
+            destination.rename(backup)
+            try:
+                staged.rename(destination)
+            except BaseException:
+                backup.rename(destination)
+                raise
+        return metadata
+
+
+def _compute_update(store, project, system, cluster, kind, identifier, state_ids, revision, progress, output_directory):
     metadata, added = prepare_update(store, project, system, cluster, kind, identifier, state_ids, revision)
     # Assignment happens in this same job, never as nested RQ jobs (one worker is enough).
     added_samples = []
@@ -138,7 +184,7 @@ def execute_update(store, project, system, cluster, kind, identifier, state_ids,
         params.setdefault('state_samples', {}).update(dict(zip(state_ids, added_samples)))
         # Preserve the original annotation snapshot; new structures may remain unlabelled.
         return run_experimental_benchmark(project, system, cluster, store=store,
-                                          progress_callback=progress, **params)
+                                          progress_callback=progress, output_directory=output_directory, **params)
 
     selected = list(dict.fromkeys((metadata.get('sample_ids') or metadata.get('summary', {}).get('sample_ids') or []) + added_samples))
     available = {s['sample_id'] for s in store.list_samples(project, system, cluster)}
@@ -150,16 +196,17 @@ def execute_update(store, project, system, cluster, kind, identifier, state_ids,
             model_a_id=metadata['model_a_id'], model_b_id=metadata['model_b_id'], mode=metadata['mode'],
             reference_a=metadata['reference_sample_ids_a'], reference_b=metadata['reference_sample_ids_b'],
             sample_ids=selected, block_length=metadata['block_length'], bootstrap=metadata['bootstrap'],
-            seed=metadata['seed'], progress_callback=progress)
+            seed=metadata['seed'], progress_callback=progress, output_directory=output_directory)
 
     from phase.potts.analysis_run import upsert_delta_energy_analysis, upsert_endpoint_frustration_analysis
     params = dict(project_id=project, system_id=system, cluster_id=cluster,
                   model_a_ref=metadata['model_a_id'], model_b_ref=metadata['model_b_id'], sample_ids=selected,
                   md_label_mode=metadata.get('md_label_mode', 'assigned'),
-                  drop_invalid=metadata.get('drop_invalid', True), n_workers=1, progress_callback=progress)
+                  drop_invalid=metadata.get('drop_invalid', True), n_workers=1, progress_callback=progress,
+                  output_directory=output_directory)
     if kind == 'delta_energy':
         output = upsert_delta_energy_analysis(**params, frame_limits=metadata.get('frame_limits'),
                                              seed=metadata.get('seed', 0), energy_bins=metadata.get('energy_bins', 80))
     else:
-        output = upsert_endpoint_frustration_analysis(**params, top_k_edges=metadata.get('top_k_edges', 2000))
+        output = upsert_endpoint_frustration_analysis(**params, top_k_edges=max(1, int(metadata.get('top_k_edges', 2000))))
     return output['metadata']

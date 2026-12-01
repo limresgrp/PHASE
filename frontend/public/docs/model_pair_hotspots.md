@@ -57,7 +57,10 @@ Thus this does not change the definition of the discriminative hotspot analysis.
 Descriptor-ready states without assignments are assigned with one process in
 the same background job. States needing descriptors or having ambiguous assigned
 samples are clearly flagged. The job reports progress and works with one worker.
-Its new result is selected when ready; the original remains available.
+The selected analysis is replaced in place when ready, preserving its ID, name,
+links and original creation timestamp. Computation runs separately so the old
+result stays available until publication; failures leave/restore it. No extra
+analysis entry is created.
 Parameter-only analyses are marked not applicable, because they evaluate models
 without evaluating individual states. Coverage detects absent states, not stale
 data for already included state IDs.

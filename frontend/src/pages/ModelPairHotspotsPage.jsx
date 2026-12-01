@@ -109,7 +109,7 @@ export default function ModelPairHotspotsPage() {
       setView('importance'); setReliable(false);
     }).catch((e) => { if (active) setError(e.message); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [projectId, systemId, clusterId, analysisId]);
+  }, [projectId, systemId, clusterId, analysisId, revision]);
 
   useEffect(() => {
     if (!job) return undefined;

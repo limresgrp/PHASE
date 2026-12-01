@@ -429,7 +429,7 @@ def hotspot_comparisons(items, top_k):
 def run_experimental_benchmark(project_id, system_id, cluster_id, *, store, state_ids, contrasts,
                                scheme_id=None, label_scheme=None, state_samples=None,
                                hotspots_mode='parameter', top_k=20, block_length=50, bootstrap=200, seed=0,
-                               assign_missing=True, name=None, progress_callback=None, **options):
+                               assign_missing=True, name=None, progress_callback=None, output_directory=None, **options):
     contrasts = deepcopy(contrasts)
     if hotspots_mode not in ('parameter', 'ensemble') or top_k < 1 or seed < 0 or block_length < 1 or bootstrap < 0 or (0 < bootstrap < 50):
         raise ValueError('Invalid hotspot mode, top-k, seed, block length or bootstrap count (0 or >=50).')
@@ -594,7 +594,7 @@ def run_experimental_benchmark(project_id, system_id, cluster_id, *, store, stat
         source_dirty = bool(subprocess.check_output(['git', 'status', '--porcelain', '--untracked-files=no'], cwd=repo, text=True).strip())
     except (OSError, subprocess.SubprocessError):
         source_revision, source_dirty = None, None
-    identifier = str(uuid.uuid4())
+    identifier = Path(output_directory).name if output_directory is not None else str(uuid.uuid4())
     metadata = {'analysis_id': identifier, 'analysis_type': ANALYSIS_TYPE, 'schema_version': 1, 'name': name or 'Experimental structure benchmark',
                 'created_at': datetime.now(timezone.utc).isoformat(), 'cluster_id': cluster_id, 'state_ids': state_ids,
                 'sample_ids': sorted(set(selected_samples.values()) | reference_ids), 'model_ids': list(models),
@@ -611,7 +611,7 @@ def run_experimental_benchmark(project_id, system_id, cluster_id, *, store, stat
                              'Legacy models without residue-key metadata assume the selected cluster categorical basis.'],
                 'immutable': True}
     summary.update(metadata=metadata, label_scheme=scheme)
-    destination = cluster_path.parent / 'analyses' / ANALYSIS_TYPE / identifier
+    destination = Path(output_directory) if output_directory is not None else cluster_path.parent / 'analyses' / ANALYSIS_TYPE / identifier
     destination.parent.mkdir(parents=True, exist_ok=True)
     progress('Writing immutable benchmark artifacts', len(state_ids) + len(contrasts) + 2)
     with tempfile.TemporaryDirectory(prefix='.experimental-benchmark-', dir=cluster_path.parent) as temporary:

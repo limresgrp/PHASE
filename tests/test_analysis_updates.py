@@ -22,6 +22,15 @@ def source(store, kind='delta_energy', **options):
     return identifier, directory, read_source(directory)[1]
 
 
+def staged_result(params):
+    directory = params['output_directory']
+    directory.mkdir()
+    metadata = {'analysis_id': directory.name, 'sample_ids': params.get('sample_ids', [])}
+    (directory / 'analysis_metadata.json').write_text(json.dumps(metadata))
+    np.savez(directory / 'analysis.npz', sample_ids=metadata['sample_ids'])
+    return metadata
+
+
 def test_coverage_reports_included_ready_unbuilt_ambiguous_and_static_only(store, monkeypatch):
     identifier, directory, _ = source(store)
     store.states['s1'].descriptor_file = None  # Already assigned: no descriptors needed to evaluate energies.
@@ -64,18 +73,19 @@ def test_delta_update_preserves_pair_inputs_frame_limits_and_runs_one_process(st
     received = {}
     def update(**params):
         received.update(params)
-        return {'metadata': {'analysis_id': 'updated'}}
+        return {'metadata': staged_result(params)}
     monkeypatch.setattr(module, 'upsert_delta_energy_analysis', update)
-    assert execute_update(store, 'p', 's', 'c', 'delta_energy', identifier, ['s2', 's1'], revision, lambda *a: None)['analysis_id'] == 'updated'
+    assert execute_update(store, 'p', 's', 'c', 'delta_energy', identifier, ['s2', 's1'], revision, lambda *a: None)['analysis_id'] == identifier
     assert received['sample_ids'] == ['s0', 's2', 's1']
     assert received['frame_limits'] == {'s0': 1}
     assert received['model_a_ref'] == 'a' and received['model_b_ref'] == 'b'
     assert received['seed'] == 37 and received['energy_bins'] == 90
     assert received['n_workers'] == 1 and received['drop_invalid'] is False
-    assert before == (directory / 'analysis_metadata.json').read_bytes()
+    assert before != (directory / 'analysis_metadata.json').read_bytes()
+    assert len(list(directory.parent.iterdir())) == 1
 
 
-def test_benchmark_update_creates_revision_and_keeps_snapshot_and_original_artifacts(store):
+def test_benchmark_update_replaces_same_id_and_keeps_annotation_snapshot(store):
     original = run(store)
     directory = store.root / 'analyses' / 'experimental_structure_benchmark' / original['analysis_id']
     before = {p.name: p.read_bytes() for p in directory.iterdir()}
@@ -85,11 +95,18 @@ def test_benchmark_update_creates_revision_and_keeps_snapshot_and_original_artif
     store.sample_entries.append({'sample_id': 'new', 'state_id': 'new', 'type': 'md_eval', 'path': 'new.npz'})
     updated = execute_update(store, 'p', 's', 'c', original['analysis_type'], original['analysis_id'], ['new'],
                              read_source(directory)[1], lambda *a: None)
-    assert updated['analysis_id'] != original['analysis_id']
+    assert updated['analysis_id'] == original['analysis_id']
     assert updated['state_ids'] == original['state_ids'] + ['new']
     assert updated['label_scheme_snapshot'] == original['label_scheme_snapshot']
     assert updated['parameters']['state_samples']['new'] == 'new'
-    assert before == {p.name: p.read_bytes() for p in directory.iterdir()}
+    assert before != {p.name: p.read_bytes() for p in directory.iterdir()}
+    assert updated['created_at'] == original['created_at']
+    assert updated['updated_at'] and not updated['immutable']
+    assert len(list(directory.parent.iterdir())) == 1
+    for filename in ('analysis_metadata.json', 'summary.json', 'provenance.json'):
+        content = json.loads((directory / filename).read_text())
+        assert (content.get('metadata') or content)['analysis_id'] == original['analysis_id']
+    assert not [p for p in store.root.glob('.analysis-update-*') if p.is_dir()]
 
 
 def test_update_assigns_missing_labels_in_same_process_before_analysis(store, monkeypatch):
@@ -104,7 +121,7 @@ def test_update_assigns_missing_labels_in_same_process_before_analysis(store, mo
     store.save_sample_entry = lambda *args: store.sample_entries.append(args[-1])
     def update(**params):
         assert params['sample_ids'] == ['s0', 'assigned']
-        return {'metadata': {'analysis_id': 'updated'}}
+        return {'metadata': staged_result(params)}
     monkeypatch.setattr(analysis, 'upsert_delta_energy_analysis', update)
     execute_update(store, 'p', 's', 'c', 'delta_energy', identifier, ['s1'], revision, lambda *a: None)
 
@@ -116,7 +133,7 @@ def test_hotspot_update_keeps_reference_groups_distinct_from_added_preferences(s
     received = {}
     def update(*args, **params):
         received.update(params)
-        return {'analysis_id': 'updated'}
+        return staged_result(params)
     monkeypatch.setattr(module, 'run_hotspot_analysis', update)
     execute_update(store, 'p', 's', 'c', 'model_pair_hotspots', identifier, ['s2'], revision, lambda *a: None)
     assert received['reference_a'] == ['s0'] and received['reference_b'] == ['s1']
@@ -133,7 +150,7 @@ def test_endpoint_update_reads_summary_sample_ids_and_preserves_top_edges(store,
     received = {}
     def update(**params):
         received.update(params)
-        return {'metadata': {'analysis_id': identifier}}
+        return {'metadata': staged_result(params)}
     monkeypatch.setattr(module, 'upsert_endpoint_frustration_analysis', update)
     result = execute_update(store, 'p', 's', 'c', 'endpoint_frustration', identifier, ['s1'],
                             read_source(directory)[1], lambda *a: None)
@@ -152,3 +169,73 @@ def test_deleted_or_unrecorded_original_samples_are_not_silently_dropped(store):
     (directory / 'analysis_metadata.json').write_text(json.dumps(metadata))
     with pytest.raises(ValueError, match='not recorded'):
         prepare_update(store, 'p', 's', 'c', 'delta_energy', identifier, ['s1'], read_source(directory)[1])
+
+
+@pytest.mark.parametrize('failure', ['compute', 'publish', 'concurrent'])
+def test_failed_updates_leave_previous_result_intact(store, monkeypatch, failure):
+    import phase.services.analysis_updates as module
+    from pathlib import Path
+    identifier, directory, revision = source(store)
+    (directory / 'analysis.npz').write_bytes(b'original arrays')
+    before = {p.name: p.read_bytes() for p in directory.iterdir()}
+    def compute(*args):
+        output = args[-1]
+        staged_result({'output_directory': output})
+        if failure == 'compute':
+            raise RuntimeError('failed computation')
+        if failure == 'concurrent':
+            meta = read_source(directory)[0]
+            meta['concurrent_edit'] = True
+            (directory / 'analysis_metadata.json').write_text(json.dumps(meta))
+    monkeypatch.setattr(module, '_compute_update', compute)
+    rename = Path.rename
+    def publish(path, target):
+        if failure == 'publish' and path.name == identifier and path.parent.name.startswith('.analysis-update-'):
+            raise OSError('failed publication')
+        return rename(path, target)
+    monkeypatch.setattr(Path, 'rename', publish)
+    with pytest.raises((RuntimeError, ValueError, OSError)):
+        execute_update(store, 'p', 's', 'c', 'delta_energy', identifier, ['s1'], revision, lambda *a: None)
+    assert (directory / 'analysis.npz').read_bytes() == b'original arrays'
+    if failure == 'concurrent':
+        assert read_source(directory)[0]['concurrent_edit']
+    else:
+        assert before == {p.name: p.read_bytes() for p in directory.iterdir()}
+    assert len(list(directory.parent.iterdir())) == 1
+    assert not [p for p in store.root.glob('.analysis-update-*') if p.is_dir()]
+
+
+@pytest.mark.parametrize('kind', ['delta_energy', 'endpoint_frustration'])
+def test_real_pair_update_publishes_valid_paths_without_duplicate_analysis(store, monkeypatch, kind):
+    import phase.potts.analysis_run as module
+    monkeypatch.setattr(module, 'ProjectStore', lambda **kwargs: store)
+    store.ensure_cluster_directories = lambda *a: {'system_dir': store.root, 'cluster_dir': store.root}
+    function = module.upsert_delta_energy_analysis if kind == 'delta_energy' else module.upsert_endpoint_frustration_analysis
+    original = function(project_id='p', system_id='s', cluster_id='c', model_a_ref='a', model_b_ref='b',
+                        sample_ids=['s1'], n_workers=1)['metadata']
+    directory = store.root / 'analyses' / kind / original['analysis_id']
+    updated = execute_update(store, 'p', 's', 'c', kind, original['analysis_id'], ['s2'],
+                             read_source(directory)[1], lambda *a: None)
+    assert updated['analysis_id'] == original['analysis_id']
+    assert len(list(directory.parent.iterdir())) == 1
+    assert (store.root / updated['paths']['analysis_npz']).is_file()
+    if kind == 'delta_energy':
+        with np.load(directory / 'analysis.npz') as data:
+            assert data['sample_ids'].tolist() == ['s1', 's2']
+            for path in data['component_sample_paths']:
+                assert '.analysis-update-' not in str(path) and (store.root / str(path)).is_file()
+    else:
+        assert (store.root / updated['paths']['sample_framewise_dir'] / 's2.npz').is_file()
+
+
+def test_real_hotspot_update_keeps_id_and_final_npz_path(store):
+    from phase.potts.hotspots import run_hotspot_analysis
+    original = run_hotspot_analysis('p', 's', 'c', store=store, model_a_id='a', model_b_id='b',
+                                   reference_a=['s0'], reference_b=['s1'], sample_ids=['s2'], bootstrap=0)
+    directory = store.root / 'analyses' / 'model_pair_hotspots' / original['analysis_id']
+    updated = execute_update(store, 'p', 's', 'c', 'model_pair_hotspots', original['analysis_id'], ['s3'],
+                             read_source(directory)[1], lambda *a: None)
+    assert updated['analysis_id'] == original['analysis_id']
+    assert len(list(directory.parent.iterdir())) == 1
+    assert (store.root / updated['paths']['summary_npz']).is_file()
+    assert '.analysis-update-' not in updated['paths']['summary_npz']

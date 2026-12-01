@@ -13,14 +13,20 @@ if no cluster assignment exists, the update job creates one with a single proces
 If multiple assigned samples exist for a state, use the new-benchmark dialog to
 choose the intended sample instead of silently selecting an arbitrary assignment.
 
-Updating creates a new immutable benchmark revision and opens it when ready.
-The old result is kept. Original structures, model contrasts, annotation snapshot,
+Updating replaces the selected benchmark in place, keeping its ID, name and links.
+Computation runs in a separate temporary directory; the old result remains
+available until the complete replacement is ready. A failed computation or
+publication restores/leaves the previous result. Concurrent stale updates are
+rejected. Original structures, model contrasts, annotation snapshot,
 hotspot references and analysis settings are retained. Newly added structures are
 initially unlabelled in that snapshot. Scores, common support, ranks, statistics,
 fingerprints and maps are recomputed together: adding structures can change ranks
 and common-support scores even for previously included structures.
 
 The job runs in the normal queue with progress and works with one RQ worker.
+Its original creation timestamp is preserved and `updated_at` records the update.
+No extra analysis entry is added. Previously created duplicate revisions are not
+automatically deleted; remove unwanted old entries explicitly.
 No model fitting is performed. A stale analysis snapshot or an invalid input is
 reported rather than silently dropping states. Coverage checks presence only;
 they do not detect a changed PDB/trajectory under an already included state ID.
@@ -29,7 +35,7 @@ they do not detect a changed PDB/trajectory under an already included state ID.
 
 Open an existing benchmark and use **Residue scope → Saved residue selection**.
 Selections are loaded from the selected cluster's saved residue selections.
-The default **Whole protein** displays the original immutable result.
+The default **Whole protein** displays the saved result.
 
 Use **Energy terms** to choose **Nodes only**, **Edges only**, or **Nodes + edges**
 (default). This also works without a saved residue selection. Nodes use the
@@ -126,7 +132,7 @@ Result tabs:
 - **Label statistics**: ordinal Spearman and optional two-category AUC, separately for raw and common support.
 - **Axis relationships**: complete rank-Spearman and common-score Pearson matrices, plus exact raw-score algebra checks for complete triangles.
 - **Local fingerprints / PCoA**: embedding, positive-eigenvalue fractions, negative-eigenvalue mass and both full distance matrices.
-- **Global / local differences**: structure-pair scatter and a configurable threshold-selected table. Changing display thresholds does not rewrite the immutable analysis.
+- **Global / local differences**: structure-pair scatter and a configurable threshold-selected table. Changing display thresholds does not rewrite the saved analysis.
 - **Hotspots**: node and edge rankings and cross-axis top-k comparisons. The page shows the top 100 per kind/axis; downloads contain all rankings.
 - **Coverage QC**: coverage associations, common term counts and raw/common rank agreement.
 
@@ -285,7 +291,9 @@ Coverage QC reports raw-score Spearman associations with node, edge and combined
 
 ## Artifacts and Reproducibility
 
-Each run creates a new, immutable UUID directory; rerunning never overwrites another result:
+New-benchmark and CLI runs create independent UUID directories. The explicit web
+**Review & update** action is different: it replaces the selected analysis under
+its existing UUID after successful computation.
 
 ```text
 clusters/<cluster_id>/analyses/experimental_structure_benchmark/<analysis_id>/
@@ -327,7 +335,7 @@ System prefix: `/api/v1/projects/{project}/systems/{system}/experimental-benchma
 - `GET /context?cluster_id=...`: models, states, assignments and saved label schemes.
 - `GET/POST /label-schemes`, `PUT/DELETE /label-schemes/{scheme_id}`: persistent analysis annotations.
 - `POST /analyses`: enqueue a benchmark (configuration plus cluster_id).
-- `GET /analyses/{analysis_id}?cluster_id=...`: compact immutable result summary.
+- `GET /analyses/{analysis_id}?cluster_id=...`: compact saved result summary.
 - `GET /analyses/{analysis_id}/download?cluster_id=...`: CSV/JSON/NPZ ZIP bundle.
 
 Listing/deleting results uses the existing generic cluster analysis endpoints with analysis type `experimental_structure_benchmark`. No endpoint edits a stored benchmark.

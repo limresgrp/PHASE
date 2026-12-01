@@ -2591,6 +2591,7 @@ def upsert_endpoint_frustration_analysis(
     top_k_edges: int = 2000,
     n_workers: int | None = None,
     progress_callback: Callable[[str, int, int], None] | None = None,
+    output_directory: Path | None = None,
 ) -> dict[str, Any]:
     """
     Store interpretable endpoint-local analysis for a fixed (A,B) model pair.
@@ -2689,7 +2690,10 @@ def upsert_endpoint_frustration_analysis(
     )
     analysis_id = str(uuid.uuid5(uuid.NAMESPACE_URL, key))
     analyses_root = _ensure_analysis_dir(cluster_dir, "endpoint_frustration")
-    analysis_dir = analyses_root / analysis_id
+    if output_directory is not None:
+        analysis_id = Path(output_directory).name
+    published_dir = analyses_root / analysis_id
+    analysis_dir = Path(output_directory) if output_directory is not None else published_dir
     analysis_dir.mkdir(parents=True, exist_ok=True)
     npz_path = analysis_dir / "analysis.npz"
     meta_path = analysis_dir / ANALYSIS_METADATA_FILENAME
@@ -2977,8 +2981,8 @@ def upsert_endpoint_frustration_analysis(
         "framewise_default_top_j": 10,
         "workers_used": int(workers_used),
         "paths": {
-            "analysis_npz": str(npz_path.relative_to(system_dir)),
-            "sample_framewise_dir": str(framewise_root.relative_to(system_dir)),
+            "analysis_npz": str((published_dir / "analysis.npz").relative_to(system_dir)),
+            "sample_framewise_dir": str((published_dir / "samples").relative_to(system_dir)),
         },
         "summary": {
             "n_residues": int(n_residues),
@@ -3156,6 +3160,7 @@ def upsert_delta_energy_analysis(
     energy_bins: int = 80,
     n_workers: int | None = None,
     progress_callback: Callable[[str, int, int], None] | None = None,
+    output_directory: Path | None = None,
 ) -> dict[str, Any]:
     md_label_mode = (md_label_mode or "assigned").strip().lower()
     if md_label_mode not in {"assigned", "halo"}:
@@ -3278,7 +3283,10 @@ def upsert_delta_energy_analysis(
     )
     analysis_id = str(uuid.uuid5(uuid.NAMESPACE_URL, key))
     analyses_root = _ensure_analysis_dir(cluster_dir, "delta_energy")
-    analysis_dir = analyses_root / analysis_id
+    if output_directory is not None:
+        analysis_id = Path(output_directory).name
+    published_dir = analyses_root / analysis_id
+    analysis_dir = Path(output_directory) if output_directory is not None else published_dir
     analysis_dir.mkdir(parents=True, exist_ok=True)
     npz_path = analysis_dir / "analysis.npz"
     meta_path = analysis_dir / ANALYSIS_METADATA_FILENAME
@@ -3353,7 +3361,7 @@ def upsert_delta_energy_analysis(
             delta_edge_energy=np.asarray(row.get("delta_edge_energy", np.zeros((0, 0), dtype=np.float32)), dtype=np.float32),
             edge_index=np.asarray(row.get("edge_index", edge_index), dtype=np.int32),
         )
-        component_paths.append(str(component_path.relative_to(system_dir)))
+        component_paths.append(str((published_dir / "samples" / component_path.name).relative_to(system_dir)))
 
     cluster_npz_path = cluster_dir / "cluster.npz"
     residue_keys_for_output = np.asarray([], dtype=str)
@@ -3447,7 +3455,7 @@ def upsert_delta_energy_analysis(
         "sample_missing_residue_indices": {row["sample_id"]: np.flatnonzero(np.any(row["missing_mask"], axis=0)).tolist() for row in out_rows},
         "sample_observed_node_count_ranges": {row["sample_id"]: [int(np.min(row["observed_node_counts"])), int(np.max(row["observed_node_counts"]))] for row in out_rows},
         "sample_observed_edge_count_ranges": {row["sample_id"]: [int(np.min(row["observed_edge_counts"])), int(np.max(row["observed_edge_counts"]))] for row in out_rows},
-        "paths": {"analysis_npz": str(npz_path.relative_to(system_dir))},
+        "paths": {"analysis_npz": str((published_dir / "analysis.npz").relative_to(system_dir))},
         "summary": {
             "n_requested_refs": int(len(requested)),
             "n_samples": int(len(resolved_requested)),

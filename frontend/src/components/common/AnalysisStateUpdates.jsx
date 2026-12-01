@@ -47,7 +47,7 @@ export default function AnalysisStateUpdates({ projectId, systemId, clusterId, a
         setStatus(next);
         if (next.status === 'finished') {
           setJob(null); setRevision((v) => v + 1);
-          setMessage('Updated analysis ready. Benchmark and hotspot updates appear as a new revision; previous results are retained.');
+          setMessage('Updated analysis ready. The existing result was replaced; its ID and links are unchanged.');
           await updated.current?.(next.result?.results);
           return;
         }
@@ -99,7 +99,7 @@ export default function AnalysisStateUpdates({ projectId, systemId, clusterId, a
         <div className="flex items-start justify-between gap-4"><h2 className="font-semibold">Include missing states</h2><button aria-label="Close update panel" disabled={busy} onClick={() => setDialog(null)}><X size={18} /></button></div>
         <p className="break-words text-sm">{dialog.analysis.name || `${dialog.analysis.model_a_name || dialog.analysis.model_a_id} / ${dialog.analysis.model_b_name || dialog.analysis.model_b_id}`}</p>
         <p className="text-xs">Keeps all original inputs, model endpoints, reference groups and saved settings. New states use all frames; existing random frame limits are preserved. Missing cluster assignments are built with one process. No models are fitted.</p>
-        <p className="text-xs">Benchmarks and hotspots create a new revision, keeping the original. Other analysis types may update their existing result. New benchmark structures retain the original label snapshot and are initially unlabelled.</p>
+        <p className="text-xs">Replaces this analysis in place, keeping its ID, name and links. The previous result stays available until computation succeeds. New benchmark structures retain the original label snapshot and are initially unlabelled.</p>
         <div className="flex gap-2"><button className={button} onClick={() => setSelected(dialog.missing_states.filter((s) => s.eligible).map((s) => s.state_id))}>Select ready states</button><button className={button} onClick={() => setSelected([])}>Clear</button></div>
         <div className="space-y-3">{dialog.missing_states.map((state) => <label className="block text-sm" key={state.state_id}>
           <input type="checkbox" disabled={!state.eligible || busy} checked={selected.includes(state.state_id)} onChange={(e) => setSelected((prev) => e.target.checked ? [...prev, state.state_id] : prev.filter((id) => id !== state.state_id))} /> {state.name} · {state.n_frames} frames

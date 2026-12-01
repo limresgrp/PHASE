@@ -67,6 +67,27 @@ test('annotation editor uses explicit ordinal ordering and saves labels separate
   await waitFor(() => expect(api.requestJSON).toHaveBeenCalledWith(expect.stringMatching(/label-schemes\/labels$/), expect.objectContaining({ method: 'PUT', body: expect.objectContaining({ categories: ['arbitrary-low', 'arbitrary-high'], labels: { s1: 'arbitrary-low', s2: 'arbitrary-high' } }) })));
 });
 
+test('updating the selected benchmark reloads results even though the analysis ID is unchanged', async () => {
+  projects.fetchClusterAnalyses.mockResolvedValue({ analyses: [{ analysis_id: 'saved', analysis_type: 'experimental_structure_benchmark', name: 'Saved benchmark' }] });
+  let loads = 0;
+  api.requestJSON.mockImplementation((url, options) => {
+    if (url.includes('/analysis-updates')) return Promise.resolve(options?.method === 'POST' ? { job_id: 'update' } : { analyses: [{
+      analysis_id: 'saved', analysis_type: 'experimental_structure_benchmark', source_revision: 'snapshot',
+      missing_states: [{ state_id: 'new', name: 'New structure', eligible: true, n_frames: 1 }],
+    }] });
+    if (url.includes('/context')) return Promise.resolve(choices);
+    if (url.includes('/analyses/saved')) return Promise.resolve({ metadata: { name: ++loads === 1 ? 'Before update' : 'After update' } });
+    return Promise.resolve({});
+  });
+  jobs.fetchJobStatus.mockResolvedValue({ status: 'finished', result: { results: { analysis_id: 'saved' } } });
+  page('/projects/p/systems/s/experimental_benchmarks/saved?cluster_id=c');
+  expect(await screen.findByTestId('results')).toHaveTextContent('Before update');
+  fireEvent.click(await screen.findByRole('button', { name: 'Review & update' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Update with 1 states' }));
+  await waitFor(() => expect(screen.getByTestId('results')).toHaveTextContent('After update'));
+  expect(loads).toBeGreaterThan(1);
+});
+
 test('energy term selector works without a region and preserves regional edge policy', async () => {
   page('/projects/p/systems/s/experimental_benchmarks/saved?cluster_id=c');
   await screen.findByTestId('results');

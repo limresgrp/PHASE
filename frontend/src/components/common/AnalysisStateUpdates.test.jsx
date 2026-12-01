@@ -36,13 +36,14 @@ test('shows absent states, reasons and offers a selection without changing analy
   expect(await screen.findByText(/Update queued/)).toBeInTheDocument();
 });
 
-test('selects completed revision through callback and rechecks coverage', async () => {
+test('refreshes the same analysis through callback and rechecks coverage', async () => {
   const onUpdated = jest.fn();
-  fetchJobStatus.mockResolvedValue({ status: 'finished', result: { results: { analysis_id: 'revision' } } });
+  fetchJobStatus.mockResolvedValue({ status: 'finished', result: { results: { analysis_id: 'original' } } });
   page({ onUpdated });
   fireEvent.click(await screen.findByRole('button', { name: 'Review & update' }));
   fireEvent.click(screen.getByRole('button', { name: 'Update with 2 states' }));
-  await waitFor(() => expect(onUpdated).toHaveBeenCalledWith({ analysis_id: 'revision' }));
+  await waitFor(() => expect(onUpdated).toHaveBeenCalledWith({ analysis_id: 'original' }));
+  expect(screen.getByText(/The existing result was replaced/)).toBeInTheDocument();
   expect(await screen.findByText(/Updated analysis ready/)).toBeInTheDocument();
   expect(requestJSON.mock.calls.filter(([, options]) => !options).length).toBe(2);
 });

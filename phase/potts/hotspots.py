@@ -143,7 +143,7 @@ def suggested_references(model, samples):
 
 def run_hotspot_analysis(project_id, system_id, cluster_id, *, store, model_a_id, model_b_id,
                          mode="ensemble", reference_a=None, reference_b=None, sample_ids=None,
-                         block_length=50, bootstrap=200, seed=0, progress_callback=None):
+                         block_length=50, bootstrap=200, seed=0, progress_callback=None, output_directory=None):
     if mode not in ("parameter", "ensemble") or model_a_id == model_b_id:
         raise ValueError("Select different endpoint models and parameter or ensemble mode.")
     if not isinstance(block_length, int) or block_length < 1:
@@ -266,8 +266,9 @@ def run_hotspot_analysis(project_id, system_id, cluster_id, *, store, model_a_id
         arrays["edge_preference"] = .5 * (summary["mean_a"][n:] + summary["mean_b"][n:]) - sample_means[:, n:]
         arrays["sample_node_counts"] = np.array([counts_by_sample[s][:n] for s in selected])
         arrays["sample_edge_counts"] = np.array([counts_by_sample[s][n:] for s in selected])
-    identifier = str(uuid.uuid4())
-    destination = cluster_dir / "analyses" / ANALYSIS_TYPE / identifier
+    identifier = Path(output_directory).name if output_directory is not None else str(uuid.uuid4())
+    published = cluster_dir / "analyses" / ANALYSIS_TYPE / identifier
+    destination = Path(output_directory) if output_directory is not None else published
     metadata = {"analysis_id": identifier, "analysis_type": ANALYSIS_TYPE, "version": 1,
                 "created_at": datetime.now(timezone.utc).isoformat(), "cluster_id": cluster_id,
                 "model_a_id": model_a_id, "model_b_id": model_b_id, "model_ids": [model_a_id, model_b_id], "models": provenance,
@@ -279,7 +280,7 @@ def run_hotspot_analysis(project_id, system_id, cluster_id, *, store, model_a_id
                 "warnings": ["Verify reference independence and block-length sensitivity. CIs exclude model-fitting uncertainty.",
                              "Legacy model files without residue keys assume the selected cluster categorical basis.",
                              "Scores prioritize discriminative candidates; they do not predict mutation causality."],
-                "paths": {"summary_npz": str((destination / "analysis.npz").relative_to(store._system_dir(project_id, system_id)))}}
+                "paths": {"summary_npz": str((published / "analysis.npz").relative_to(store._system_dir(project_id, system_id)))}}
     # Commit the complete artifact atomically; health cleanup never sees a
     # half-written analysis and failed writes leave no listed analysis behind.
     destination.parent.mkdir(parents=True, exist_ok=True)

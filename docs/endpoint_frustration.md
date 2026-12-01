@@ -22,9 +22,10 @@ frames, while existing delta-energy random frame limits and seed are retained.
 No Potts fitting is repeated. Endpoint-frustration normalization is recomputed
 using the extended ensemble set, so its normalized values can change.
 
-The updated analysis is selected when ready. Delta-energy may create a new
-result for the extended sample set; endpoint-frustration uses its normal upsert
-behavior. All settings come from the selected saved analysis, not the controls
+The updated analysis replaces the selected result in place, preserving its ID,
+name, links and original creation timestamp. Results are built separately and
+published only after successful computation; failures leave/restore the previous
+result. No extra entry is created. All settings come from the selected saved analysis, not the controls
 for running a new one. Presence checks do not detect modified data under an
 already included state ID.
 

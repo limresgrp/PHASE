@@ -72,7 +72,9 @@ def test_background_update_one_worker_progress_success_and_failure_preserve_orig
     result = tasks.run_analysis_update_job('update', reference, params)
     assert result['status'] == 'finished' and job.meta['progress'] == 100
     assert result['results']['state_ids'] == original['state_ids'] + ['new']
-    assert before == (directory / 'analysis_metadata.json').read_bytes()
+    assert before != (directory / 'analysis_metadata.json').read_bytes()
+    assert result['results']['analysis_id'] == original['analysis_id']
+    assert len(list(directory.parent.iterdir())) == 1
     assert json.loads((store.root / 'jobs/update.json').read_text())['status'] == 'finished'
     with pytest.raises(ValueError, match='changed'):
         tasks.run_analysis_update_job('failure', reference, {**params, 'source_revision': 'stale'})
