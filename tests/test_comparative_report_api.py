@@ -82,3 +82,30 @@ def test_health_cleanup_treats_report_inputs_as_required_dependencies():
     assert _analysis_is_orphan(meta, {'s0'}, {'a', 'b'}, {'s0', 's1'})
     assert _analysis_is_orphan(meta, {'s0', 's1'}, {'a'}, {'s0', 's1'})
     assert _analysis_is_orphan(meta, {'s0', 's1'}, {'a', 'b'}, {'s0'})
+
+
+def test_drilldown_download_and_validation_for_existing_report(client):
+    import io
+    import zipfile
+    from tests.test_comparative_report import build
+    http, queued, store = client
+    meta = build(store)
+    base = f"{BASE}/analyses/{meta['analysis_id']}"
+    focus = dict(cluster_id='c', state_a_id='s0', state_b_id='s1', selection_id='left')
+    detail = http.get(base + '/drilldown', params=focus)
+    assert detail.status_code == 200, detail.text
+    assert detail.json()['nodes'][0]['label'] == 'SER_2'
+    assert len(detail.json()['residue_keys']) == 3
+    response = http.get(base + '/download', params=focus)
+    assert response.status_code == 200 and response.headers['content-type'] == 'application/zip'
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        assert 'residue_contributions.csv' in archive.namelist()
+        assert 'edge_contributions.csv' in archive.namelist()
+    response = http.get(base + '/download', params={'cluster_id': 'c'})
+    assert response.status_code == 200
+    assert not queued
+    for endpoint in ('/drilldown', '/download'):
+        response = http.get(base + endpoint, params={**focus, 'selection_id': 'unknown'})
+        assert response.status_code == 400, response.text
+    assert http.get(base + '/download', params={'cluster_id': 'c', 'state_a_id': 's0'}).status_code == 400
+    assert http.get(BASE + '/analyses/00000000-0000-0000-0000-000000000000/download?cluster_id=c').status_code == 404

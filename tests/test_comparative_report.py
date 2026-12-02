@@ -196,3 +196,86 @@ def test_missing_assignment_is_created_with_one_process_before_scoring(prepared,
     result = build(prepared)
     assert len(calls) == 1 and calls[0][1]['workers'] == 1
     assert result['sample_ids'] == ['s0', 's1', 's2']
+
+
+@pytest.mark.parametrize('include_edges', [True, False])
+def test_drilldown_reconstructs_region_and_preserves_common_support(tmp_path, include_edges):
+    from phase.potts.comparative_report import report_drilldown
+    terms, keys, edges, states, regions = pure()
+    # Finite for the selected pair but absent in another report state: still excluded.
+    terms[2, 0] = np.nan
+    report, arrays = aggregate_report(terms, keys, edges, states, regions, include_edges=include_edges)
+    np.savez_compressed(tmp_path / 'analysis.npz', **arrays)
+    detail = report_drilldown(tmp_path, 's0', 's1', 'a')
+    expected = next(s['delta'] for s in report['pairs'][0]['selections'] if s['selection_id'] == 'a')
+    assert detail['selection_delta'] == expected
+    assert detail['nodes'][0]['delta'] is None
+    assert detail['nodes'][0]['source_observed'] and detail['nodes'][0]['destination_observed']
+    assert not detail['nodes'][0]['common_support']
+    assert sum((detail[k] or 0) for k in ('node_delta', 'edge_delta')) == (expected or 0)
+    if include_edges:
+        assert detail['interactions'][0]['delta'] == -2
+        assert detail['interactions'][0]['keys'] == keys[:2]
+    else:
+        assert not detail['interactions'] and detail['edge_delta'] is None
+    reverse = report_drilldown(tmp_path, 's1', 's0', 'a')
+    if expected is not None:
+        assert reverse['selection_delta'] == -expected
+    for args in [('absent', 's1', 'a'), ('s0', 's0', 'a'), ('s0', 's1', 'absent')]:
+        with pytest.raises(ValueError):
+            report_drilldown(tmp_path, *args)
+
+
+def test_export_existing_report_with_focused_csvs(prepared, tmp_path):
+    import csv
+    import io
+    import zipfile
+    from phase.potts.comparative_report import report_directory, report_drilldown, export_report
+    meta = build(prepared)
+    directory = report_directory(prepared, 'p', 's', 'c', meta['analysis_id'])
+    (directory / 'private.txt').write_text('must not be exported')
+    output = tmp_path / 'report.zip'
+    export_report(directory, output, state_a_id='s0', state_b_id='s1', selection_id='left')
+    expected = report_drilldown(directory, 's0', 's1', 'left')
+    with zipfile.ZipFile(output) as archive:
+        assert 'analysis.npz' in archive.namelist() and 'report_summary.json' in archive.namelist()
+        assert 'private.txt' not in archive.namelist()
+        assert json.loads(archive.read('focused_decomposition.json')) == expected
+        for filename, kind in [('residue_contributions.csv', 'nodes'), ('edge_contributions.csv', 'interactions')]:
+            rows = list(csv.DictReader(io.StringIO(archive.read(filename).decode())))
+            assert len(rows) == len(expected[kind])
+            assert sum(float(r['delta']) for r in rows if r['delta']) == pytest.approx(sum(r['delta'] for r in expected[kind] if r['delta'] is not None))
+    export_report(directory, output)
+    with zipfile.ZipFile(output) as archive:
+        assert 'focused_decomposition.json' not in archive.namelist()
+    with pytest.raises(ValueError):
+        export_report(directory, output, state_a_id='s0')
+
+
+def test_drilldown_theophylline_regression(tmp_path):
+    from phase.potts.comparative_report import report_drilldown
+    fixture = __import__('pathlib').Path(__file__).parent / 'fixtures'
+    meta = json.loads((fixture / 'comparative_theophylline.json').read_text())
+    with np.load(fixture / 'comparative_theophylline.npz') as data:
+        _, arrays = aggregate_report(data['term_contributions'], data['residue_keys'], data['edges'], meta['states'], meta['selections'])
+    np.savez_compressed(tmp_path / 'analysis.npz', **arrays)
+    for i, source in enumerate(meta['states']):
+        for j, destination in enumerate(meta['states']):
+            if i == j:
+                continue
+            for k, region in enumerate(meta['selections']):
+                detail = report_drilldown(tmp_path, source['state_id'], destination['state_id'], region['selection_id'])
+                expected = meta['expected_selection_scores'][j][k] - meta['expected_selection_scores'][i][k]
+                assert detail['selection_delta'] == pytest.approx(expected)
+
+
+def test_cli_exports_existing_report_without_scoring(prepared, monkeypatch, tmp_path):
+    from phase.scripts.potts_comparative_report import main
+    import phase.services.project_store as stores
+    meta = build(prepared)
+    monkeypatch.setattr(stores, 'ProjectStore', lambda *args: prepared)
+    output = tmp_path / 'offline.zip'
+    assert main(['--root', str(tmp_path), '--project-id', 'p', '--system-id', 's', '--cluster-id', 'c',
+                 '--analysis-id', meta['analysis_id'], '--export', str(output),
+                 '--source-state', 's0', '--destination-state', 's1', '--selection-id', 'left']) == 0
+    assert output.is_file()

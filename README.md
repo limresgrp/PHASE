@@ -399,11 +399,14 @@ chosen results directory.
 
 ## Comparative Structural Report
 
-**Comparative Structural Report (Phase 1)** compares two or more PDB-only states
+**Comparative Structural Report** compares two or more PDB-only states
 along a model-pair axis, aggregating saved residue selections with common-support
 masking, explicit overlap QC and reusable decompositions. Open **Comparative report**
 in the web navigation or console cluster menu. See the
 [setup and interpretation guide](docs/comparative_structural_report.md).
+It includes residue/edge drill-down, on-demand mapped 3D views, state-by-region
+heatmaps and ZIP downloads (including focused contribution CSVs). Existing
+reports need no recomputation; see the help page for offline export options.
 
 ## Experimental Structure Benchmark
 

@@ -33,13 +33,31 @@ def main(argv=None):
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument('--config', help='JSON: state_ids, axis, selection_ids, include_edges (optional)')
     group.add_argument('--interactive', action='store_true')
+    group.add_argument('--analysis-id', help='Export an existing report without recomputing it')
+    parser.add_argument('--export', help='Write report ZIP to this path')
+    parser.add_argument('--source-state', help='Optional focused export: source state ID')
+    parser.add_argument('--destination-state', help='Optional focused export: destination state ID')
+    parser.add_argument('--selection-id', help='Optional focused export: saved report selection ID')
     parser.add_argument('--progress', action='store_true')
     args = parser.parse_args(argv)
     root = Path(args.root).expanduser().resolve()
     os.environ['PHASE_DATA_ROOT'] = str(root)
     from phase.services.project_store import ProjectStore
-    from phase.potts.comparative_report import report_context, build_comparative_report
+    from phase.potts.comparative_report import report_context, build_comparative_report, report_directory, export_report
     store = ProjectStore(root / 'projects')
+    if args.analysis_id and not args.export:
+        parser.error('--analysis-id requires --export')
+    focus = (args.source_state, args.destination_state, args.selection_id)
+    if any(focus) and (not all(focus) or not args.export):
+        parser.error('Focused exports require --export, --source-state, --destination-state and --selection-id')
+    def save_export(identifier):
+        directory = report_directory(store, args.project_id, args.system_id, args.cluster_id, identifier)
+        path = export_report(directory, Path(args.export).expanduser(), state_a_id=args.source_state,
+                             state_b_id=args.destination_state, selection_id=args.selection_id)
+        print(f'Report exported to {path}')
+    if args.analysis_id:
+        save_export(args.analysis_id)
+        return 0
     params = interactive_config(report_context(store, args.project_id, args.system_id, args.cluster_id)) if args.interactive else json.loads(Path(args.config).read_text())
     def progress(message, current, total):
         if args.progress:
@@ -47,6 +65,8 @@ def main(argv=None):
     result = build_comparative_report(args.project_id, args.system_id, args.cluster_id,
                                        store=store, progress_callback=progress, **params)
     print(json.dumps(result, indent=2))
+    if args.export:
+        save_export(result['analysis_id'])
     return 0
 
 

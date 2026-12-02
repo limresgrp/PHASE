@@ -7,11 +7,10 @@ contrast and ask which saved residue regions account for their score differences
 Open **Comparative report** in the system navigation or from **Model-pair analysis**.
 Choose **New report**, then states, model A and B, and saved residue selections.
 
-This is Phase 1 of `TODO.md`: global/region comparisons, shared support, caching,
-plots, QC and reproducible template explanations. Residue/edge drill-down, 3D
-rendering, interactive downloads, state-by-selection heatmaps and optional
-clustering are later milestones. Numerical outputs are already saved for offline
-use. Existing structure/selection tools remain available from the page.
+Phases 1 and 2 provide global/region comparisons, shared support, caching,
+plots, QC, reproducible template explanations, residue/edge drill-down, 3D
+visualization, state-by-region fingerprints and downloadable reports. Existing
+Phase 1 reports work without recomputing model energies.
 
 PHASE contributions are model-score decomposition terms, not calibrated free
 energies. They do not establish causal mechanisms or classify biological states.
@@ -31,7 +30,7 @@ The report displays this caveat, not just this documentation.
 - **Include interactions:** default on. Each region contains its selected nodes
   and every model-union edge touching at least one selected node. Each edge is
   counted once within a region. Disjoint residue sets can still overlap in edges.
-- **Support mode:** Phase 1 supports `common_support` only. Raw partial scores are
+- **Support mode:** Reports support `common_support` only. Raw partial scores are
   not silently substituted. API/CLI accept explicit assigned `state_samples` if
   a state has several assignments; the web shortcut otherwise reports ambiguity.
 
@@ -141,7 +140,7 @@ Outputs live under
 `clusters/<cluster_id>/analyses/comparative_structural_report/<analysis_id>/`:
 metadata, selected-state/selection snapshots, `report_summary.json`, `analysis.npz`,
 global/selection score CSVs, pairwise differences, contributions, coverage and
-overlap CSVs. The NPZ retains masked local terms and selection masks for later
+overlap CSVs. The NPZ retains masked local terms and selection masks for
 drill-down without a second scoring calculation. Reports are published only when
 all files are complete. Normal health cleanup tracks referenced states/models/MD
 samples. Snapshots do not depend on saved selections continuing to exist.
@@ -155,3 +154,89 @@ delta-energy components. Expected common-support global scores are approximately
 50.15526831, 43.06558157, and 59.32682559, respectively; ascending order is
 8PWN, 5MZJ, 8A2O. These values are a regression fixture, not frontend conclusions
 or a biological interpretation. The fixture records source IDs/model hashes.
+
+
+## Residue and Edge Drill-Down
+
+Select a comparison in **Pair focus**, then click a region in **Largest
+selected-region differences**, or use the drill-down region selector. Each row
+shows its source term, destination term and their signed difference. Residue
+identities use the **system canonical reference**, not necessarily the numbering
+of the PDB currently displayed. The existing structural mapping connects these
+identities to the selected structure.
+
+Only the common-support mask fixed across **all states in the original report**
+is used. A term missing in a third state remains excluded even if both displayed
+states have it. Excluded terms are listed separately with available source and
+destination values; missing values are shown as unavailable, never an observed
+zero. The full node and edge changes sum to the selected-region change (up to
+floating-point roundoff). A component with no supported terms is unavailable.
+
+**Nodes + edges / nodes only / edges only**, minimum absolute change and top terms
+per type control the displayed rows and 3D network only. They never change the
+stored score, support or full-region totals. Top terms are ranked by absolute
+change, separately for nodes and edges, with a maximum of 500 per type.
+
+### 3D View
+
+Click **Open 3D view** in the drill-down panel. Mol* initializes only when
+requested. Choose a system reference or state PDB using the viewer's reference
+selector. Structures are loaded as an opaque gray cartoon using the existing
+canonical residue mapping; absent coordinates are skipped and counted.
+
+- Red: negative destination-minus-source change, **toward model A**.
+- Blue: positive change, **toward model B**.
+- Pale: small or zero change; gray: not selected/excluded/unmapped.
+- Edges connect mapped C-alpha coordinates and use the same signed color scale.
+
+The saturation value is the maximum absolute change among currently displayed
+terms. The viewer states this value explicitly; filtering can change saturation.
+These colors describe **changes between structures**, not a structure's absolute
+A/B affinity or biological activation. Click a table identity to focus a residue
+(for edges, the first endpoint); hover a residue or edge for its signed change.
+No confidence intervals are inferred for these single-frame differences.
+
+## State-by-Region Fingerprints
+
+The **State × region** heatmap shows absolute regional `E(A) - E(B)` for each
+state, on the original common support. It is distinct from the pairwise region
+heatmap, which shows destination-minus-source changes. All state pages share
+one zero-centered color scale; up to 40 states are displayed per page. Blank
+cells have no supported terms. Region size affects magnitude, and overlapping
+regions are not additive. Use the pairwise heatmap to compare how a region
+changes, rather than interpreting absolute scores as calibrated free energies.
+
+## Downloads and Offline Export
+
+**Download complete report (ZIP)** includes the original NPZ, summary, metadata,
+state/selection snapshots, all report CSVs and an interpretation README. It does
+not generate an exhaustive state-pair-by-term CSV tensor, which could grow very
+large. `analysis.npz` preserves the complete numeric decomposition instead.
+
+**Download report + focused residue/edge CSVs** adds:
+
+- `focused_decomposition.json`, identifying source, destination and region;
+- `residue_contributions.csv` and `edge_contributions.csv`, with canonical
+  identities, source/destination values, signed changes and support flags.
+
+The focused CSVs include excluded terms with empty difference fields, not zeros.
+They contain **all region terms**, not just the top terms visible in the UI.
+Reports are exported from persisted artifacts; no model fitting or scoring runs.
+
+The same exporter works offline, including for reports created from the console:
+
+```bash
+python -m phase.scripts.potts_comparative_report \
+  --root "$PHASE_DATA_ROOT" --project-id PROJECT --system-id SYSTEM \
+  --cluster-id CLUSTER --analysis-id REPORT_UUID --export report.zip
+```
+
+To include a focused decomposition, add all three:
+
+```bash
+--source-state STATE_A --destination-state STATE_B --selection-id REGION_ID
+```
+
+You can also append `--export report.zip` when building a report with `--config`
+or `--interactive`. Saved report regions are snapshots: editing/deleting the
+original saved selection does not alter an existing report or its export.

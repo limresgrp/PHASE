@@ -13,7 +13,8 @@ import { requestJSON } from '../../api/client';
 
 import { hotspotColor } from '../../utils/hotspotMetrics';
 
-export default function HotspotStructure({ projectId, systemId, clusterId, system, data, nodes, edges, signed, maximum, focusKey }) {
+export default function HotspotStructure({ projectId, systemId, clusterId, system, data, nodes, edges, signed, maximum, focusKey,
+  title = 'Discriminative hotspot network', legend, formatRow }) {
   const viewer = useRef(null);
   const queue = useRef(Promise.resolve());
   const loaded = useRef('');
@@ -45,6 +46,7 @@ export default function HotspotStructure({ projectId, systemId, clusterId, syste
         ]);
         const row = hover.current.get(identity);
         if (!row) return undefined;
+        if (formatRow) return formatRow(row);
         const interval = Number.isFinite(row.low) && Number.isFinite(row.high)
           ? `${row.low.toPrecision(3)} / ${row.high.toPrecision(3)}` : 'unavailable';
         return `Hotspot effect: ${row.effect.toPrecision(4)}; displayed: ${row.color.toPrecision(4)}; 95% CI: ${interval}; observed A/B: ${row.countA ?? '-'} / ${row.countB ?? '-'}`;
@@ -55,7 +57,7 @@ export default function HotspotStructure({ projectId, systemId, clusterId, syste
     return () => {
       try { plugin.managers.lociLabels.removeProvider(provider); } catch { /* Viewer may already be disposed. */ }
     };
-  }, [ready]);
+  }, [ready, formatRow]);
 
   useEffect(() => {
     if (!ready || !selected) return undefined;
@@ -94,6 +96,7 @@ export default function HotspotStructure({ projectId, systemId, clusterId, syste
       const residues = new Map(nodes.map((row) => [row.index, row.color]));
       for (const row of nodes) {
         const atom = mapping.current[row.index];
+        if (atom && atom.key !== data.residue_keys[row.index]) throw new Error('Structure mapping differs from this analysis.');
         if (atom) hover.current.set(JSON.stringify([atom.chain || '', atom.resid, atom.insertion_code || '']), row);
       }
       const mesh = MeshBuilder.createState();
@@ -107,7 +110,7 @@ export default function HotspotStructure({ projectId, systemId, clusterId, syste
         if (a.key !== data.residue_keys[r] || b.key !== data.residue_keys[s]) throw new Error('Structure mapping differs from this analysis.');
         mesh.currentGroup = labels.length;
         addCylinder(mesh, a.position, b.position, 1, { radiusTop: .18, radiusBottom: .18, radialSegments: 8 });
-        labels.push(`${row.label}: effect ${row.effect.toPrecision(4)}; displayed ${row.color.toPrecision(4)}`);
+        labels.push(formatRow ? formatRow(row) : `${row.label}: effect ${row.effect.toPrecision(4)}; displayed ${row.color.toPrecision(4)}`);
         colors.push(hotspotColor(row.color, maximum, signed));
       }
       for (const [i, value] of residues) {
@@ -146,17 +149,17 @@ export default function HotspotStructure({ projectId, systemId, clusterId, syste
       }
     }).catch((err) => { if (!cancelled) { setError(err.message); setMessage(''); } });
     return () => { cancelled = true; };
-  }, [ready, selected, projectId, systemId, clusterId, data, nodes, edges, signed, maximum, focusKey]);
+  }, [ready, selected, projectId, systemId, clusterId, data, nodes, edges, signed, maximum, focusKey, formatRow]);
 
   useEffect(() => () => { overlay.current?.destroy(); overlay.current = null; }, []);
 
   return <div className="space-y-3">
-    <h3 className="font-semibold">Discriminative hotspot network</h3>
+    <h3 className="font-semibold">{title}</h3>
     <label className="text-sm">Reference PDB <select className="rounded bg-gray-900 p-2" value={selected || ''} onChange={(e) => setStateId(e.target.value)}>
       {system?.reference_pdb_file && <option value="_reference">System reference</option>}
       {states.map((state) => <option key={state.state_id} value={state.state_id}>{state.name || state.state_id}</option>)}
     </select></label>
-    <p className="text-xs text-gray-400">{signed ? 'Red = A-like; blue = B-like relative to the balanced endpoint midpoint.' : 'Pale = low importance; orange = high importance. Unsigned strength has no A/B direction.'} Gray = not selected. Click a table row to focus a residue; hover a line for its pair and scores.</p>
+    <p className="text-xs text-gray-400">{legend || (signed ? 'Red = A-like; blue = B-like relative to the balanced endpoint midpoint.' : 'Pale = low importance; orange = high importance. Unsigned strength has no A/B direction.')} Gray = not selected. Click a table row to focus a residue; hover a line for its pair and scores.</p>
     {!selected && <p className="text-sm">No reference PDB is available. Add a structure on the System page.</p>}
     {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
     <p className="text-xs text-gray-400">{message}</p>

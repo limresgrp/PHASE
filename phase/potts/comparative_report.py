@@ -4,10 +4,12 @@ import csv
 import hashlib
 import itertools
 import inspect
+import io
 import json
 from pathlib import Path
 import tempfile
 import uuid
+import zipfile
 
 import numpy as np
 
@@ -22,6 +24,91 @@ ANALYSIS_TYPE = 'comparative_structural_report'
 SCHEMA_VERSION = 1
 CAVEAT = ('PHASE contributions are model-score decomposition terms, not calibrated free energies. '
           'They do not establish causal mechanisms or infer biological activation.')
+
+
+def report_directory(store, project_id, system_id, cluster_id, analysis_id):
+    return cluster_directory(store, project_id, system_id, cluster_id) / 'analyses' / ANALYSIS_TYPE / str(uuid.UUID(analysis_id))
+
+
+def report_drilldown(directory, state_a_id, state_b_id, selection_id):
+    """Read persisted terms; retain the original all-state common-support mask."""
+    directory = Path(directory)
+    with np.load(directory / 'analysis.npz', allow_pickle=False) as data:
+        states = data['state_ids'].tolist()
+        selections = data['selection_ids'].tolist()
+        if state_a_id not in states or state_b_id not in states or state_a_id == state_b_id:
+            raise ValueError('Choose two distinct states included in this report.')
+        if selection_id not in selections:
+            raise ValueError('Choose a selection included in this report.')
+        a, b = states.index(state_a_id), states.index(state_b_id)
+        terms = data['term_contributions'][[a, b]]
+        keys, edges = data['residue_keys'].tolist(), data['edges'].tolist()
+        common = data['common_support'].astype(bool)
+        selected = data['selection_term_masks'][selections.index(selection_id)].astype(bool)
+    def label(key):
+        parts = key.split('_')
+        return f'{parts[2]}_{parts[1]}' if len(parts) == 3 and parts[0] == 'res' else key
+    nodes, interactions = [], []
+    for index in np.flatnonzero(selected):
+        supported = bool(common[index])
+        source, destination = terms[:, index]
+        row = dict(index=int(index if index < len(keys) else index - len(keys)),
+                   source=source, destination=destination,
+                   delta=destination - source if supported else np.nan,
+                   common_support=supported, source_observed=bool(np.isfinite(source)),
+                   destination_observed=bool(np.isfinite(destination)))
+        if index < len(keys):
+            nodes.append({**row, 'key': keys[index], 'label': label(keys[index])})
+        else:
+            r, s = edges[index - len(keys)]
+            interactions.append({**row, 'keys': [keys[r], keys[s]],
+                                 'label': f'{label(keys[r])} - {label(keys[s])}'})
+    def total(rows):
+        values = [r['delta'] for r in rows if r['common_support']]
+        return float(np.sum(values)) if values else None
+    supported = selected & common
+    return clean_json(dict(state_a_id=state_a_id, state_b_id=state_b_id, selection_id=selection_id,
+        residue_keys=keys, edges=edges, nodes=nodes, interactions=interactions,
+        node_delta=total(nodes), edge_delta=total(interactions),
+        selection_delta=float(np.sum(terms[1, supported] - terms[0, supported])) if supported.any() else None,
+        support_mode='common_support', difference_definition='destination - source', caveat=CAVEAT))
+
+
+def export_report(directory, destination, *, state_a_id=None, state_b_id=None, selection_id=None):
+    """ZIP the stable report and optionally a focused pair/region decomposition."""
+    directory = Path(directory)
+    focus = (state_a_id, state_b_id, selection_id)
+    if any(v is not None for v in focus) and not all(v is not None for v in focus):
+        raise ValueError('Provide both states and a selection for a focused export.')
+    detail = report_drilldown(directory, *focus) if all(v is not None for v in focus) else None
+    # Explicit allowlist: never include unrelated files, host paths or symlink targets.
+    names = ['analysis.npz', 'analysis_metadata.json', 'report_summary.json',
+             'selected_states.json', 'selected_selections.json', 'global_scores.csv',
+             'pairwise_global_differences.csv', 'selection_scores.csv',
+             'pairwise_selection_differences.csv', 'selection_contributions.csv',
+             'coverage.csv', 'selection_overlap.csv']
+    if not (directory / 'report_summary.json').is_file():
+        raise FileNotFoundError('Report not found.')
+    with zipfile.ZipFile(destination, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+        for name in names:
+            path = directory / name
+            if path.is_file() and not path.is_symlink():
+                archive.write(path, name)
+        if detail:
+            archive.writestr('focused_decomposition.json', json.dumps(detail, indent=2))
+            for name, rows in [('residue_contributions.csv', detail['nodes']),
+                               ('edge_contributions.csv', detail['interactions'])]:
+                output = io.StringIO()
+                fields = ['index', 'label', 'source', 'destination', 'delta',
+                          'common_support', 'source_observed', 'destination_observed']
+                writer = csv.DictWriter(output, fieldnames=fields, extrasaction='ignore')
+                writer.writeheader(); writer.writerows(rows)
+                archive.writestr(name, output.getvalue())
+        archive.writestr('README.txt', CAVEAT + '\nScores: E(A) - E(B). Changes: destination - source.\n'
+            'Positive changes point toward model B; negative toward A. Missing terms are not zero.\n'
+            'Common support is fixed across all report states. Incident edges are counted once per region.\n'
+            'Overlapping selections are not additive. Focused CSVs, if present, identify their pair and region in focused_decomposition.json.\n')
+    return Path(destination)
 
 
 def _digest(value):

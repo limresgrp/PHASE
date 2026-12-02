@@ -1,14 +1,18 @@
 """Comparative structural reports: setup choices, ordinary RQ jobs, compact results."""
 import json
+from pathlib import Path
+import tempfile
 import uuid
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import FileResponse
+from starlette.background import BackgroundTask
 from pydantic import BaseModel, Field
 
 from backend.api.v1.common import project_store, get_queue
 from backend.api.v1.routes.experimental_benchmarks import call
-from phase.potts.comparative_report import ANALYSIS_TYPE, cluster_directory, report_context
+from phase.potts.comparative_report import report_directory, report_context, report_drilldown, export_report
 
 router = APIRouter(prefix='/projects/{project_id}/systems/{system_id}/comparative-reports')
 
@@ -64,7 +68,35 @@ async def submit(project_id: str, system_id: str, payload: ReportRequest, queue=
 @router.get('/analyses/{analysis_id}')
 async def result(project_id: str, system_id: str, analysis_id: str, cluster_id: str):
     def read():
-        directory = cluster_directory(project_store, project_id, system_id, cluster_id)
-        path = directory / 'analyses' / ANALYSIS_TYPE / str(uuid.UUID(analysis_id)) / 'report_summary.json'
+        path = report_directory(project_store, project_id, system_id, cluster_id, analysis_id) / 'report_summary.json'
         return json.loads(path.read_text())
     return await call(read)
+
+
+@router.get('/analyses/{analysis_id}/drilldown')
+async def drilldown(project_id: str, system_id: str, analysis_id: str, cluster_id: str,
+                    state_a_id: str, state_b_id: str, selection_id: str):
+    def read():
+        directory = report_directory(project_store, project_id, system_id, cluster_id, analysis_id)
+        return report_drilldown(directory, state_a_id, state_b_id, selection_id)
+    return await call(read)
+
+
+@router.get('/analyses/{analysis_id}/download')
+async def download(project_id: str, system_id: str, analysis_id: str, cluster_id: str,
+                   state_a_id: str | None = None, state_b_id: str | None = None,
+                   selection_id: str | None = None):
+    def prepare():
+        directory = report_directory(project_store, project_id, system_id, cluster_id, analysis_id)
+        with tempfile.NamedTemporaryFile(suffix='.zip', delete=False) as stream:
+            path = Path(stream.name)
+        try:
+            export_report(directory, path, state_a_id=state_a_id,
+                          state_b_id=state_b_id, selection_id=selection_id)
+        except BaseException:
+            path.unlink(missing_ok=True)
+            raise
+        return path
+    path = await call(prepare)
+    return FileResponse(path, media_type='application/zip', filename=f'comparative-report-{analysis_id}.zip',
+                        background=BackgroundTask(path.unlink, missing_ok=True))

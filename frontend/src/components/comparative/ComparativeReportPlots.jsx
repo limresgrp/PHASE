@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import Plot from 'react-plotly.js';
 
 export const number = (v) => v == null || !Number.isFinite(Number(v)) ? 'unavailable' : Number(v).toFixed(5);
@@ -6,6 +7,26 @@ const base = { paper_bgcolor: '#ffffff', plot_bgcolor: '#ffffff', font: { color:
 
 export function ReportPlot({ title, data, layout = {}, onClick }) {
   return <Plot data={data} layout={{ ...base, title: { text: title }, ...layout }} config={{ responsive: true, displaylogo: false }} useResizeHandler style={{ width: '100%' }} onClick={onClick} />;
+}
+
+export function StateSelectionComparison({ report }) {
+  const [page, setPage] = useState(0);
+  const maximum = (report.selection_scores || []).reduce((max, row) => row.reduce((m, value) => value == null ? m : Math.max(m, Math.abs(value)), max), 1e-12);
+  const start = page * 40;
+  const states = report.states.slice(start, start + 40);
+  return <section className="space-y-3"><h2 className="font-semibold">State × region fingerprints</h2>
+    <p className="text-sm">Absolute regional E(A) − E(B) on fixed common support, not pairwise changes. Region size affects magnitude; overlapping regions are not additive. Blank cells have no supported terms.</p>
+    {report.states.length > 40 && <div><button disabled={!page} onClick={() => setPage(page - 1)}>Previous states</button><span className="mx-3">State page {page + 1}</span><button disabled={start + 40 >= report.states.length} onClick={() => setPage(page + 1)}>Next states</button></div>}
+    <ReportPlot title="State × region: absolute regional model-pair scores" data={[{ type: 'heatmap',
+      x: report.selections.map((_, i) => i), y: states.map((_, i) => start + i),
+      z: states.map((_, i) => report.selections.map((s, j) => report.selection_scores?.[start + i]?.[j] ?? null)),
+      colorscale: 'RdBu', zmid: 0, zmin: -maximum,
+      zmax: maximum,
+      hoverongaps: false, colorbar: { title: 'Regional score' },
+      text: states.map((state) => report.selections.map((s) => `${state.name} · ${s.name}`)), hovertemplate: '%{text}<br>E(A) − E(B): %{z}<extra></extra>' }]} layout={{ height: Math.max(380, states.length * 25),
+        xaxis: { title: 'Selected region', tickvals: report.selections.map((_, i) => i), ticktext: report.selections.map((s) => s.name) },
+        yaxis: { title: 'State', tickvals: states.map((_, i) => start + i), ticktext: states.map((s) => s.name), autorange: 'reversed' } }} />
+  </section>;
 }
 
 export function GlobalComparison({ report, onPair }) {
