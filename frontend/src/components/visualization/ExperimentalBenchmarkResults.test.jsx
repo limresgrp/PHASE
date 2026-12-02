@@ -56,3 +56,21 @@ test('edges-only whole-protein results distinguish residue scope from enabled no
   expect(banner).toHaveTextContent('300 residues');
   expect(banner).toHaveTextContent('0 node terms');
 });
+
+test('one global support selector switches fingerprints and statistics as well as score maps', () => {
+  const raw = { support_mode: 'raw', support_scope: 'per_state_observed_terms',
+    pcoa: { available: false, reason: 'Raw missing features are not imputed' },
+    statistics: [{ axis: 0, variant: 'raw', spearman: { coefficient: -.85, n: 2 } }],
+    distance_matrices: { euclidean: [[0, 7], [7, 0]], correlation: [[0, null], [null, 0]] },
+    local_threshold: 7 };
+  render(<ExperimentalBenchmarkResults result={{ ...result, support_views: { raw } }} />);
+  expect(screen.getByLabelText('Score support')).toHaveValue('common');
+  fireEvent.change(screen.getByLabelText('Score support'), { target: { value: 'raw' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Local fingerprints / PCoA' }));
+  expect(screen.getByText('Raw missing features are not imputed')).toBeInTheDocument();
+  expect(screen.getAllByTestId('plot').some((p) => p.textContent.includes('[[0,7],[7,0]]'))).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Label statistics' }));
+  expect(screen.getByText('-0.8500')).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('Score support'), { target: { value: 'common' } });
+  expect(screen.queryByText('-0.8500')).not.toBeInTheDocument();
+});

@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 
 from backend.api.v1.common import project_store, get_queue
 from backend.api.v1.routes.experimental_benchmarks import call
-from phase.potts.comparative_report import report_directory, report_context, report_drilldown, export_report
+from phase.potts.comparative_report import report_directory, report_context, report_drilldown, export_report, preview_report_support
 
 router = APIRouter(prefix='/projects/{project_id}/systems/{system_id}/comparative-reports')
 
@@ -31,11 +31,25 @@ class ReportRequest(BaseModel):
     state_ids: list[str] = Field(min_length=2)
     selection_ids: list[str] = Field(min_length=1)
     axis: Axis
-    score_mode: Literal['common_support'] = 'common_support'
+    support_mode: Literal['common_support', 'raw'] = 'common_support'
+    term_mode: Literal['both', 'nodes', 'edges'] = 'both'
     include_edges: bool = True
     declared_partition: bool = False
     state_samples: dict[str, str] = Field(default_factory=dict)
     assign_missing: bool = True
+
+
+class PreviewRequest(BaseModel):
+    cluster_id: str
+    state_ids: list[str] = Field(min_length=2)
+    axis: Axis
+    term_mode: Literal['both', 'nodes', 'edges'] = 'both'
+
+
+@router.post('/support-preview')
+async def preview(project_id: str, system_id: str, payload: PreviewRequest):
+    return await call(preview_report_support, project_store, project_id, system_id, payload.cluster_id,
+                      payload.state_ids, payload.axis.model_dump() if hasattr(payload.axis, 'model_dump') else payload.axis.dict(), payload.term_mode)
 
 
 @router.get('/context')

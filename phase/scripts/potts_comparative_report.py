@@ -21,7 +21,8 @@ def interactive_config(context):
     b = choose('Model B:', context['models'], 'model_id')
     selections = choose('Saved residue selections:', context['selections'], 'selection_id', True)
     return dict(state_ids=states, axis={'model_a_id': a, 'model_b_id': b}, selection_ids=selections,
-                include_edges=input('Include incident edges? [Y/n]: ').strip().lower() != 'n')
+                support_mode=input('Score support (common_support/raw) [common_support]: ').strip() or 'common_support',
+                term_mode=input('Terms (both/nodes/edges) [both]: ').strip() or 'both')
 
 
 def main(argv=None):
@@ -31,7 +32,7 @@ def main(argv=None):
     parser.add_argument('--system-id', required=True)
     parser.add_argument('--cluster-id', required=True)
     group = parser.add_mutually_exclusive_group(required=True)
-    group.add_argument('--config', help='JSON: state_ids, axis, selection_ids, include_edges (optional)')
+    group.add_argument('--config', help='JSON: state_ids, axis, selection_ids, support_mode and term_mode (optional)')
     group.add_argument('--interactive', action='store_true')
     group.add_argument('--analysis-id', help='Export an existing report without recomputing it')
     parser.add_argument('--export', help='Write report ZIP to this path')

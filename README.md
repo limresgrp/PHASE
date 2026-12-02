@@ -397,6 +397,14 @@ The script prompts for the input Cluster NPZ, PLM hyperparameters, and device
 (`auto`, `cuda`, or `cpu`). The fitted model is saved as `potts_model.npz` in the
 chosen results directory.
 
+## Structure Score Support
+
+Static-structure benchmarks and comparative reports default to **common support**:
+one node/edge intersection across all states in the analysis. **Raw** scoring is
+also available, with per-state coverage made explicit. These are computational
+modalities, not plotting filters; ordinary MD delta-energy calculations do not
+change. See [support semantics and migration](docs/common_support.md).
+
 ## Comparative Structural Report
 
 **Comparative Structural Report** compares two or more PDB-only states

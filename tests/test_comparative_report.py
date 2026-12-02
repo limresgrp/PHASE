@@ -134,7 +134,7 @@ def test_invalid_inputs_fail_explicitly_without_leaving_report(prepared, case):
     if case == 'unknown_model': params['axis']['model_b_id'] = 'unknown'
     if case == 'mapping': store.states['s1'].residue_mapping = {}
     if case == 'multi_frame': store.states['s1'].n_frames = 100
-    if case == 'score_mode': params['score_mode'] = 'raw'
+    if case == 'score_mode': params['support_mode'] = 'invalid'
     with pytest.raises((ValueError, FileNotFoundError)):
         build_comparative_report('p', 's', 'c', store=store, **params)
     assert not list(store.root.glob('analyses/comparative_structural_report/*'))
@@ -214,7 +214,8 @@ def test_drilldown_reconstructs_region_and_preserves_common_support(tmp_path, in
     assert not detail['nodes'][0]['common_support']
     assert sum((detail[k] or 0) for k in ('node_delta', 'edge_delta')) == (expected or 0)
     if include_edges:
-        assert detail['interactions'][0]['delta'] == -2
+        # A missing endpoint in the third state also excludes the incident edge.
+        assert detail['interactions'][0]['delta'] is None
         assert detail['interactions'][0]['keys'] == keys[:2]
     else:
         assert not detail['interactions'] and detail['edge_delta'] is None

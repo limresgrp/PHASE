@@ -440,3 +440,38 @@ def test_shared_delta_decomposition_precision_and_masking_are_opt_in():
     assert node.dtype == np.float64 and edge.dtype == np.float64
     assert node[0, 0] == edge[0, 0] == 1.0000000001
     assert np.isnan(node[1, 1]) and np.isnan(edge[1, 0])
+
+
+def test_both_support_views_use_consistent_ranks_features_and_distances():
+    result, arrays, _ = compute()
+    raw = result['support_views']['raw']
+    assert result['support_mode'] == 'common_support'
+    assert raw['support_mode'] == 'raw'
+    assert result['support_state_ids'] == raw['support_state_ids'] == ['s0', 's1', 's2', 's3']
+    assert result['support_scope'] == 'all_selected_states'
+    assert raw['support_scope'] == 'per_state_observed_terms'
+    assert np.isfinite(arrays['fingerprints_raw']).all()
+    assert np.isnan(arrays['raw_view_fingerprints_raw'][0]).any()
+    assert not raw['pcoa']['available']  # No silent imputation for raw missing features.
+    assert np.isnan(arrays['raw_view_euclidean_distance'][0, 1])
+    assert np.isfinite(arrays['raw_view_euclidean_distance'][1, 2])
+    for row in raw['discordance']:
+        i, j = result['state_ids'].index(row['state_a']), result['state_ids'].index(row['state_b'])
+        assert row['global_rank_difference'] == pytest.approx(np.sqrt(np.mean((arrays['raw_ranks'][i] - arrays['raw_ranks'][j]) ** 2)))
+
+
+def test_support_provenance_and_regional_projection_freeze_original_state_scope(store):
+    from phase.analysis.experimental_benchmark import project_benchmark
+    meta = run(store)
+    directory = store.root / 'analyses' / 'experimental_structure_benchmark' / meta['analysis_id']
+    assert meta['support_state_ids'] == ['s0', 's1', 's2', 's3']
+    assert meta['default_display_support'] == 'common_support'
+    assert meta['generated_support_modes'] == ['common_support', 'raw']
+    assert meta['support_hashes']['common_support'] != meta['support_hashes']['raw']
+    projected = project_benchmark(directory, [0], term_mode='edges')
+    assert projected['support_state_ids'] == meta['support_state_ids']
+    # Incident edges still use observed endpoints OUTSIDE the node selection.
+    assert projected['scores'][1]['common_score'] is not None
+    assert projected['support_views']['raw']['support_scope'] == 'per_state_observed_terms'
+    with np.load(directory / 'analysis.npz') as data:
+        assert 'support_node_mask' in data and 'raw_support_edge_mask' in data

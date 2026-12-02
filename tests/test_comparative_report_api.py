@@ -42,12 +42,12 @@ def test_context_and_missing_dependencies_submit_only_one_background_job(client)
     submitted = http.post(BASE + '/analyses', json=body())
     assert submitted.status_code == 200, submitted.text
     assert len(queued) == 1 and queued[0][0] == 'backend.comparative_report_tasks.run_report_job'
-    assert queued[0][1]['args'][2]['score_mode'] == 'common_support'
+    assert queued[0][1]['args'][2]['support_mode'] == 'common_support'
     assert not list(store.root.glob('analyses/comparative_structural_report/*'))
 
 
 @pytest.mark.parametrize('change', [{'state_ids': ['s0']}, {'state_ids': ['s0', 's0']}, {'state_ids': ['s0', 'unknown']},
-    {'selection_ids': ['absent']}, {'axis': {'model_a_id': 'a', 'model_b_id': 'a'}}, {'score_mode': 'raw'}])
+    {'selection_ids': ['absent']}, {'axis': {'model_a_id': 'a', 'model_b_id': 'a'}}, {'support_mode': 'invalid'}])
 def test_invalid_requests_do_not_enqueue(client, change):
     http, queued, _ = client
     assert http.post(BASE + '/analyses', json={**body(), **change}).status_code in (400, 422)
@@ -109,3 +109,28 @@ def test_drilldown_download_and_validation_for_existing_report(client):
         assert response.status_code == 400, response.text
     assert http.get(base + '/download', params={'cluster_id': 'c', 'state_a_id': 's0'}).status_code == 400
     assert http.get(BASE + '/analyses/00000000-0000-0000-0000-000000000000/download?cluster_id=c').status_code == 404
+
+
+def test_support_preview_and_raw_submission(client):
+    http, queued, store = client
+    request = body()
+    response = http.post(BASE + '/support-preview', json={k: v for k, v in request.items() if k != 'selection_ids'})
+    assert response.status_code == 200, response.text
+    assert response.json()['exact'] is True
+    assert response.json()['total_nodes'] == 3
+    assert response.json()['support_state_ids'] == ['s0', 's1', 's2']
+    response = http.post(BASE + '/analyses', json={**request, 'support_mode': 'raw', 'term_mode': 'edges'})
+    assert response.status_code == 200, response.text
+    assert queued[-1][1]['args'][2]['support_mode'] == 'raw'
+    assert queued[-1][1]['args'][2]['term_mode'] == 'edges'
+
+
+def test_preview_marks_missing_assignments_as_upper_bound_without_assigning(client):
+    http, queued, store = client
+    store.sample_entries = [s for s in store.sample_entries if s.get('state_id') != 's1']
+    request = body(); request.pop('selection_ids')
+    response = http.post(BASE + '/support-preview', json=request)
+    assert response.status_code == 200, response.text
+    assert response.json()['exact'] is False
+    assert 'upper bound' in response.json()['message']
+    assert not queued

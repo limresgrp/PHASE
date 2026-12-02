@@ -15,7 +15,7 @@ export function StateSelectionComparison({ report }) {
   const start = page * 40;
   const states = report.states.slice(start, start + 40);
   return <section className="space-y-3"><h2 className="font-semibold">State × region fingerprints</h2>
-    <p className="text-sm">Absolute regional E(A) − E(B) on fixed common support, not pairwise changes. Region size affects magnitude; overlapping regions are not additive. Blank cells have no supported terms.</p>
+    <p className="text-sm">Absolute regional E(A) − E(B) on the report's fixed scoring support, not pairwise changes. {report.support_mode === 'raw' && 'Raw supports differ per state: inspect coverage before comparing.'} Region size affects magnitude; overlapping regions are not additive. Blank cells have no supported terms.</p>
     {report.states.length > 40 && <div><button disabled={!page} onClick={() => setPage(page - 1)}>Previous states</button><span className="mx-3">State page {page + 1}</span><button disabled={start + 40 >= report.states.length} onClick={() => setPage(page + 1)}>Next states</button></div>}
     <ReportPlot title="State × region: absolute regional model-pair scores" data={[{ type: 'heatmap',
       x: report.selections.map((_, i) => i), y: states.map((_, i) => start + i),
@@ -32,7 +32,7 @@ export function StateSelectionComparison({ report }) {
 export function GlobalComparison({ report, onPair }) {
   const names = report.states.map((s) => s.name);
   const indices = report.states.map((_, i) => i);
-  return <section className="space-y-3"><h2 className="font-semibold">Global comparison on common support</h2>
+  return <section className="space-y-3"><h2 className="font-semibold">Global comparison ({report.support_mode === 'raw' ? 'raw observed support' : 'all-state common support'})</h2>
     <ReportPlot title="Model-pair scores (not biological-state probabilities)" data={[{ type: 'scatter', mode: 'markers', x: names, y: report.global_scores, marker: { color: '#176b9b', size: 11 } }]} layout={{ yaxis: { title: 'E(model A) − E(model B)' } }} />
     <div className="max-h-60 overflow-auto"><table className="w-full text-left text-sm"><thead><tr><th>State</th><th>Score</th><th>Within-selected-set rank [0,1]</th></tr></thead><tbody>{report.states.map((s, i) => <tr key={s.state_id}><td>{s.name}</td><td>{number(report.global_scores[i])}</td><td>{number(report.global_ranks[i])}</td></tr>)}</tbody></table></div>
     <ReportPlot title="Global differences: column destination − row source" data={[{ type: 'heatmap', x: indices, y: indices, z: report.global_delta, colorscale: 'RdBu', zmid: 0, colorbar: { title: 'Score change' }, text: names.map((source) => names.map((destination) => `${source} → ${destination}`)), hovertemplate: '%{text}<br>Score change: %{z}<extra></extra>' }]} onClick={(event) => { const p = event.points?.[0]; if (p && p.x !== p.y) onPair(Number(p.y), Number(p.x)); }} layout={{ xaxis: { title: 'Destination state', tickvals: indices, ticktext: names }, yaxis: { title: 'Source state', tickvals: indices, ticktext: names, autorange: 'reversed' } }} />

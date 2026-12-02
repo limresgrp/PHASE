@@ -2,6 +2,8 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import ComparativeReportSetup from './ComparativeReportSetup';
 import ComparativeReportResults from './ComparativeReportResults';
 
+jest.mock('../../api/client');
+
 jest.mock('react-plotly.js', () => ({ data, layout }) => <div data-testid="plot" aria-label={layout.title.text}>{JSON.stringify(data)}</div>);
 
 const context = { models: [{ model_id: 'a', name: 'Model A' }, { model_id: 'b', name: 'Model B' }],
@@ -19,7 +21,7 @@ test('setup validates zero/one state and supports search, selection and deselect
   fireEvent.click(screen.getByLabelText('State Two'));
   expect(button).toBeEnabled();
   fireEvent.click(button);
-  expect(submit).toHaveBeenCalledWith(expect.objectContaining({ state_ids: ['s0', 's1'], selection_ids: ['region'], axis: { model_a_id: 'a', model_b_id: 'b' }, include_edges: true }));
+  expect(submit).toHaveBeenCalledWith(expect.objectContaining({ state_ids: ['s0', 's1'], selection_ids: ['region'], axis: { model_a_id: 'a', model_b_id: 'b' }, support_mode: 'common_support', term_mode: 'both' }));
   fireEvent.click(screen.getByRole('button', { name: 'Clear states' }));
   expect(button).toBeDisabled();
   fireEvent.change(screen.getByLabelText('Search states'), { target: { value: 'Three' } });
@@ -56,4 +58,21 @@ test('large state sets use matrix and two state selectors instead of an enormous
   expect(screen.getByText('Pair heatmap page 1')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Next pairs' }));
   expect(screen.getByText('Pair heatmap page 2')).toBeInTheDocument();
+});
+
+test('setup defaults to common support, previews the full state set, and submits raw/edge configuration', async () => {
+  const { requestJSON } = require('../../api/client');
+  requestJSON.mockResolvedValue({ common_nodes: 2, total_nodes: 3, common_edges: 1, total_edges: 2, exact: true, message: 'Assignment-based preview' });
+  const submit = jest.fn();
+  render(<ComparativeReportSetup context={context} previewEndpoint="/support-preview" clusterId="c" onSubmit={submit} onClose={() => {}} />);
+  expect(screen.getByLabelText('Common support (recommended)')).toBeChecked();
+  fireEvent.click(screen.getByLabelText('State One'));
+  fireEvent.click(screen.getByLabelText('State Two'));
+  fireEvent.click(screen.getByLabelText(/Region/));
+  expect(await screen.findByText(/2 \/ 3 nodes; 1 \/ 2 edges; 3 total terms/)).toBeInTheDocument();
+  expect(requestJSON).toHaveBeenCalledWith('/support-preview', expect.objectContaining({ body: expect.objectContaining({ state_ids: ['s0', 's1'], term_mode: 'both' }) }));
+  fireEvent.click(screen.getByLabelText('Raw support'));
+  fireEvent.change(screen.getByLabelText('Scored terms'), { target: { value: 'edges' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Build report' }));
+  expect(submit).toHaveBeenCalledWith(expect.objectContaining({ support_mode: 'raw', term_mode: 'edges' }));
 });

@@ -7,6 +7,7 @@ import csv
 import hashlib
 import io
 import itertools
+import inspect
 import json
 from importlib.metadata import version, PackageNotFoundError
 from pathlib import Path
@@ -19,6 +20,7 @@ import numpy as np
 from scipy.stats import rankdata, spearmanr, pearsonr
 from scipy.spatial.distance import pdist, squareform
 
+from phase.analysis.structural_support import compute_support_mask, aggregate_supported
 from phase.potts.hotspots import contrast_models, is_full_model, block_statistics, separation_statistics, suggested_references
 from phase.potts.masking import observed_labels
 from phase.potts.potts_model import PottsModel, load_potts_model, load_potts_model_metadata
@@ -190,17 +192,38 @@ def compute_benchmark(models, contrasts, labels, state_ids, scheme, *, fingerpri
     return result, arrays, deltas
 
 
-def summarize_benchmark_terms(terms, observed, edge_observed, edges, axis_support, contrasts, state_ids, scheme, *,
+def summarize_benchmark_terms(*args, **options):
+    """Persist both derived modalities over the same masked decomposition."""
+    common, arrays = _summarize_benchmark_view(*args, **options, support_mode='common_support')
+    raw, raw_arrays = _summarize_benchmark_view(*args, **options, support_mode='raw')
+    raw['distance_matrices'] = {'euclidean': raw_arrays['euclidean_distance'], 'correlation': raw_arrays['correlation_distance']}
+    common['support_views'] = {'raw': raw}
+    for key in ('fingerprints_raw', 'fingerprints_standardized', 'fingerprint_mean', 'fingerprint_std',
+                'feature_axis', 'feature_term', 'euclidean_distance', 'correlation_distance',
+                'rank_spearman_matrix', 'common_score_pearson_matrix', 'pcoa_coordinates', 'pcoa_eigenvalues'):
+        if key in raw_arrays:
+            arrays['raw_view_' + key] = raw_arrays[key]
+    arrays['raw_support_node_mask'] = raw_arrays['support_node_mask']
+    arrays['raw_support_edge_mask'] = raw_arrays['support_edge_mask']
+    return common, arrays
+
+
+def _summarize_benchmark_view(terms, observed, edge_observed, edges, axis_support, contrasts, state_ids, scheme, *,
                               fingerprint_mode='standardized', distance='euclidean', positive_label=None,
                               negative_label=None, best_oriented=False, bh=True, global_threshold=.15,
-                              local_threshold=None):
+                              local_threshold=None, support_mode='common_support'):
     """Recompute summaries from saved contributions, without models or assignments."""
     n = observed.shape[1]
-    common = np.column_stack([observed, edge_observed]).all(axis=0)
+    support_snapshot = compute_support_mask(terms, edges, n, support_mode,
+                                            node_observed=observed, edge_observed=edge_observed)
+    observed, edge_observed = support_snapshot.node_observed, support_snapshot.edge_observed
+    terms = np.where(np.c_[observed, edge_observed][None, :, :], terms, np.nan)
+    common = np.r_[support_snapshot.common_nodes, support_snapshot.common_edges]
     raw = np.stack([score_terms(t, support) for t, support in zip(terms, axis_support)], axis=1)
     common_scores = np.stack([score_terms(t, common & support) for t, support in zip(terms, axis_support)], axis=1)
     raw_ranks = np.column_stack([percentiles(v) for v in raw.T])
     common_ranks = np.column_stack([percentiles(v) for v in common_scores.T])
+    chosen_scores, chosen_ranks = (common_scores, common_ranks) if support_mode == 'common_support' else (raw, raw_ranks)
     annotation = [scheme['labels'].get(s) for s in state_ids]
     ordinal = {label: i for i, label in enumerate(scheme['categories'])} if scheme['kind'] == 'ordinal' else None
     target = np.array([ordinal.get(label, np.nan) for label in annotation]) if ordinal else None
@@ -236,13 +259,13 @@ def summarize_benchmark_terms(terms, observed, edge_observed, edges, axis_suppor
             for row, q in zip(family, adjusted):
                 row['spearman']['q'] = q if bh else None
     redundancy = {}
-    for name, matrix, method in [('rank_spearman', common_ranks, 'spearman'), ('common_score_pearson', common_scores, 'pearson')]:
+    for name, matrix, method in [('rank_spearman', chosen_ranks, 'spearman'), ('common_score_pearson', chosen_scores, 'pearson')]:
         details = [[correlation(a, b, method) for b in matrix.T] for a in matrix.T]
         redundancy[name] = {'matrix': [[row['coefficient'] for row in detail] for detail in details],
                             'n': [[row['n'] for row in detail] for detail in details]}
     algebra = []
     # All axes use the same structural support; absent couplings are zero.
-    global_common_scores = np.stack([score_terms(t, common) for t in terms], axis=1)
+    global_common_scores = np.stack([aggregate_supported(t, support_snapshot.term_mask & axis_support.any(axis=0)) for t in terms], axis=1)
     lookup_table, neighbors = {}, {}
     for i, (a, b) in enumerate(contrasts):
         lookup_table.setdefault((a, b), (i, 1))
@@ -263,25 +286,29 @@ def summarize_benchmark_terms(terms, observed, edge_observed, edges, axis_suppor
         finite = residual[np.isfinite(residual)]
         max_residual = np.max(np.abs(finite)) if len(finite) else np.nan
         scale = max(1., *(np.max(np.abs(v), initial=0) for v in arrays))
-        algebra.append({'models': [a, b, c], 'identity': '(A-B)+(B-C)=(A-C)', 'support': 'global common node/edge terms',
+        algebra.append({'models': [a, b, c], 'identity': '(A-B)+(B-C)=(A-C)', 'support': support_snapshot.metadata(state_ids)['support_scope'],
                         'n': len(finite), 'max_residual': max_residual, 'mean_residual': np.mean(np.abs(finite)) if len(finite) else np.nan,
                         'tolerance': 1e-10 * scale, 'passed': bool(max_residual <= 1e-10 * scale) if len(finite) else None})
-    # Each axis includes its own terms on the globally fixed common support.
+    # Each axis uses the selected modality; raw missing features remain NaN.
     features, feature_axis, feature_term = [], [], []
     for i, support in enumerate(axis_support):
-        selected = np.flatnonzero(common & support)
+        selected = np.flatnonzero((common if support_mode == 'common_support' else np.c_[observed, edge_observed].any(axis=0)) & support)
         features.append(terms[i][:, selected])
         feature_axis.extend([i] * len(selected)); feature_term.extend(selected.tolist())
     raw_fp = np.concatenate(features, axis=1)
-    mean, std = raw_fp.mean(axis=0), raw_fp.std(axis=0)
-    standardized = np.divide(raw_fp - mean, std, out=np.zeros_like(raw_fp), where=std > 1e-12)
+    finite = np.isfinite(raw_fp)
+    counts = finite.sum(axis=0)
+    mean = np.divide(np.nansum(raw_fp, axis=0), counts, out=np.full(raw_fp.shape[1], np.nan), where=counts > 0)
+    std = np.sqrt(np.divide(np.nansum((raw_fp - mean) ** 2, axis=0), counts,
+                            out=np.full(raw_fp.shape[1], np.nan), where=counts > 0))
+    standardized = np.divide(raw_fp - mean, std, out=np.where(finite, 0., np.nan), where=std > 1e-12)
     chosen = standardized if fingerprint_mode == 'standardized' else raw_fp
     euclidean = squareform(pdist(standardized, 'euclidean')) if raw_fp.shape[1] else np.full((len(state_ids), len(state_ids)), np.nan)
     np.fill_diagonal(euclidean, 0)
     corr_dist = np.full((len(state_ids), len(state_ids)), np.nan)
     np.fill_diagonal(corr_dist, 0)
     for i, j in itertools.combinations(range(len(state_ids)), 2):
-        if chosen.shape[1] and np.ptp(chosen[i]) and np.ptp(chosen[j]):
+        if chosen.shape[1] and np.isfinite(chosen[[i, j]]).all() and np.ptp(chosen[i]) and np.ptp(chosen[j]):
             corr_dist[i, j] = corr_dist[j, i] = np.clip(1 - np.corrcoef(chosen[i], chosen[j])[0, 1], 0, 2)
     selected_distance = euclidean if distance == 'euclidean' else corr_dist
     embedding = pcoa(selected_distance)
@@ -290,19 +317,21 @@ def summarize_benchmark_terms(terms, observed, edge_observed, edges, axis_suppor
     local_cutoff = local_threshold if local_threshold is not None else (float(np.quantile(finite_local, .75)) if finite_local.size else np.nan)
     discordance = []
     for i, j in itertools.combinations(range(len(state_ids)), 2):
-        differences = common_ranks[i] - common_ranks[j]
+        differences = chosen_ranks[i] - chosen_ranks[j]
         global_difference = np.sqrt(np.mean(differences ** 2)) if np.isfinite(differences).all() else np.nan
         local = selected_distance[i, j]
         discordance.append({'state_a': state_ids[i], 'state_b': state_ids[j], 'global_rank_difference': global_difference,
                             'local_distance': local, 'threshold_match': bool(global_difference <= global_threshold and local >= local_cutoff) if np.isfinite(local) and np.isfinite(global_difference) else None})
-    result = {'state_ids': state_ids, 'labels': annotation, 'statistics': statistics, 'coverage_qc': qc,
+    result = {**support_snapshot.metadata(state_ids), 'state_ids': state_ids, 'labels': annotation, 'statistics': statistics, 'coverage_qc': qc,
               'axis_redundancy': redundancy, 'axis_algebra': algebra, 'pcoa': embedding,
               'discordance': discordance, 'global_threshold': global_threshold, 'local_threshold': local_cutoff,
-              'disclaimer': DISCLAIMER}
+              'disclaimer': DISCLAIMER,
+              'fingerprint_missing_policy': 'No imputation: raw distances requiring missing features and PCoA on incomplete matrices are unavailable.'}
     arrays = {'state_ids': np.array(state_ids, str), 'edges': np.asarray(edges, int).reshape(-1, 2),
               'raw_scores': raw, 'common_scores': common_scores, 'raw_ranks': raw_ranks, 'common_ranks': common_ranks,
               'node_observed': observed, 'edge_observed': edge_observed, 'common_support': common,
-              'axis_support': axis_support, 'term_contributions': terms, 'fingerprints_raw': raw_fp,
+              'axis_support': axis_support, 'term_contributions': terms,
+              'support_node_mask': support_snapshot.node_mask, 'support_edge_mask': support_snapshot.edge_mask, 'fingerprints_raw': raw_fp,
               'fingerprints_standardized': standardized, 'fingerprint_mean': mean, 'fingerprint_std': std,
               'feature_axis': np.array(feature_axis), 'feature_term': np.array(feature_term),
               'euclidean_distance': euclidean, 'correlation_distance': corr_dist,
@@ -344,8 +373,8 @@ def project_benchmark(directory, selected_indices=None, *, edge_mode='incident',
                    'best_oriented', 'bh', 'global_threshold', 'local_threshold') if k in params}
         contrasts = [(a['model_a_id'], a['model_b_id']) for a in original['axes']]
         summary, arrays = summarize_benchmark_terms(
-            data['term_contributions'], data['node_observed'] & selected_nodes,
-            data['edge_observed'] & selected_edges, edges, data['axis_support'] & support,
+            data['term_contributions'], data['node_observed'],
+            data['edge_observed'], edges, data['axis_support'] & support,
             contrasts, data['state_ids'].astype(str).tolist(), original['label_scheme'], **options)
         scores = []
         for row, state in enumerate(original['states']):
@@ -519,9 +548,17 @@ def run_experimental_benchmark(project_id, system_id, cluster_id, *, store, stat
         if sample.frame_state_ids is not None and any(str(v) not in ('', sid) for v in sample.frame_state_ids):
             raise ValueError(f'{state.name}: sample provenance belongs to another state.')
         observed_labels(sample.labels, next(iter(models.values())).K_list())
-        labels.append(sample.labels[0]); selected_samples[sid] = entry['sample_id']; sample_provenance.append(provenance)
+        assigned = sample.labels[0].copy()
+        mapping = getattr(state, 'residue_mapping', {})
+        if getattr(system, 'reference_pdb_file', None):
+            from phase.workflows.reference_states import canonical_mapping
+            mapping = canonical_mapping(store, system, state)
+        if mapping or getattr(system, 'reference_pdb_file', None):
+            assigned[[key not in mapping for key in residue_keys]] = -2
+        labels.append(assigned); selected_samples[sid] = entry['sample_id']; sample_provenance.append(provenance)
         pdb = store.resolve_path(project_id, system_id, state.pdb_file) if getattr(state, 'pdb_file', None) else None
-        state_provenance.append({'state_id': sid, 'name': state.name, 'pdb_sha256': hashlib.sha256(pdb.read_bytes()).hexdigest() if pdb and pdb.is_file() else None})
+        state_provenance.append({'state_id': sid, 'name': state.name, 'pdb_sha256': hashlib.sha256(pdb.read_bytes()).hexdigest() if pdb and pdb.is_file() else None,
+                                 'mapping_sha256': hashlib.sha256(json.dumps(mapping, sort_keys=True).encode()).hexdigest()})
     progress('Computing scores, support, fingerprints and statistics', len(state_ids) + 1)
     summary, arrays, deltas = compute_benchmark(models, pairs, np.asarray(labels), state_ids, scheme, **options)
     arrays['residue_keys'] = np.array(residue_keys, str)
@@ -603,7 +640,7 @@ def run_experimental_benchmark(project_id, system_id, cluster_id, *, store, stat
     except (OSError, subprocess.SubprocessError):
         source_revision, source_dirty = None, None
     identifier = Path(output_directory).name if output_directory is not None else str(uuid.uuid4())
-    metadata = {'analysis_id': identifier, 'analysis_type': ANALYSIS_TYPE, 'schema_version': 1, 'name': name or 'Experimental structure benchmark',
+    metadata = {'analysis_id': identifier, 'analysis_type': ANALYSIS_TYPE, 'schema_version': 1, 'support_schema_version': 2, 'name': name or 'Experimental structure benchmark',
                 'created_at': datetime.now(timezone.utc).isoformat(), 'cluster_id': cluster_id, 'state_ids': state_ids,
                 'sample_ids': sorted(set(selected_samples.values()) | reference_ids), 'model_ids': list(models),
                 'label_scheme_snapshot': scheme, 'models': model_provenance, 'samples': sample_provenance, 'states': state_provenance,
@@ -613,6 +650,11 @@ def run_experimental_benchmark(project_id, system_id, cluster_id, *, store, stat
                                'top_k': top_k, 'block_length': block_length, 'bootstrap': bootstrap, 'seed': seed, 'assign_missing': assign_missing, **options},
                 'fingerprint_normalization': {'ddof': 0, 'constant_std_tolerance': 1e-12},
                 'hotspot_support': 'Full model terms (parameter) or reference-MD observations (ensemble); not restricted to static common support.',
+                **{key: summary[key] for key in ('support_mode', 'support_scope', 'support_state_ids', 'support_hash', 'common_node_count', 'common_edge_count', 'common_term_count')},
+                'generated_support_modes': ['common_support', 'raw'], 'default_display_support': 'common_support',
+                'support_hashes': {'common_support': summary['support_hash'], 'raw': summary['support_views']['raw']['support_hash']},
+                'canonical_basis_sha256': hashlib.sha256(json.dumps({'residue_keys': residue_keys, 'edges': all_edges, 'K_list': next(iter(models.values())).K_list()}, sort_keys=True).encode()).hexdigest(),
+                'scoring_implementation_sha256': hashlib.sha256(Path(__file__).read_bytes() + Path(inspect.getfile(compute_support_mask)).read_bytes()).hexdigest(),
                 'gauge': 'zero_sum', 'support_definition': 'global intersection of observed nodes and union-of-model edges across selected static assignments',
                 'warnings': [DISCLAIMER, 'Raw masked totals have different structural support; compare with common support and coverage QC.',
                              'Small experimental sets and related structures limit statistical inference; p/q are exploratory and do not establish biological meaning.',
@@ -630,7 +672,10 @@ def run_experimental_benchmark(project_id, system_id, cluster_id, *, store, stat
         _write_json(staging / 'summary.json', clean_json(summary))
         _write_json(staging / 'statistics.json', clean_json({'statistics': summary['statistics'], 'axis_redundancy': summary['axis_redundancy'], 'axis_algebra': summary['axis_algebra']}))
         _write_json(staging / 'labels.json', scheme)
-        _write_json(staging / 'supports.json', {'residue_keys': residue_keys, 'edges': arrays['edges'].tolist(), 'common_support': arrays['common_support'].tolist(), 'axis_support': arrays['axis_support'].tolist()})
+        _write_json(staging / 'supports.json', {'residue_keys': residue_keys, 'edges': arrays['edges'].tolist(), 'common_support': arrays['common_support'].tolist(), 'axis_support': arrays['axis_support'].tolist(),
+            'support_state_ids': state_ids, 'support_hashes': metadata['support_hashes'],
+            'support_node_mask': arrays['support_node_mask'].tolist(), 'support_edge_mask': arrays['support_edge_mask'].tolist(),
+            'raw_support_node_mask': arrays['raw_support_node_mask'].tolist(), 'raw_support_edge_mask': arrays['raw_support_edge_mask'].tolist()})
         _write_json(staging / 'provenance.json', clean_json(metadata))
         def write_csv(filename, rows):
             with (staging / filename).open('w', newline='') as file:
@@ -639,10 +684,13 @@ def run_experimental_benchmark(project_id, system_id, cluster_id, *, store, stat
                     writer.writerows(clean_json(rows))
         write_csv('scores.csv', score_rows)
         write_csv('structure_pairs.csv', summary['discordance'])
+        write_csv('raw_structure_pairs.csv', summary['support_views']['raw']['discordance'])
         write_csv('hotspots.csv', [{'axis': h['axis'], 'kind': kind, **row} for h in hotspot_items for kind in ('nodes', 'edges') for row in h[kind]])
         for key in ('euclidean_distance', 'correlation_distance', 'rank_spearman_matrix', 'common_score_pearson_matrix'):
             values = arrays[key]
             identities = state_ids if key.endswith('distance') else [a['name'] for a in axes]
+            raw_values = arrays['raw_view_' + key]
+            write_csv(f'raw_{key}.csv', [{'identity': identity, **{f'{j}:{identities[j]}': value for j, value in enumerate(row)}} for identity, row in zip(identities, raw_values)])
             write_csv(f'{key}.csv', [{'identity': identity, **{f'{j}:{identities[j]}': value for j, value in enumerate(row)}} for identity, row in zip(identities, values)])
         staging.replace(destination)
     progress('Complete', len(state_ids) + len(contrasts) + 3)

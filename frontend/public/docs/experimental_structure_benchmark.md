@@ -339,3 +339,41 @@ System prefix: `/api/v1/projects/{project}/systems/{system}/experimental-benchma
 - `GET /analyses/{analysis_id}/download?cluster_id=...`: CSV/JSON/NPZ ZIP bundle.
 
 Listing/deleting results uses the existing generic cluster analysis endpoints with analysis type `experimental_structure_benchmark`. No endpoint edits a stored benchmark.
+
+
+## Explicit Raw/Common Result Modalities
+
+New benchmarks persist **both** raw and common-support results. The global
+**Score support** selector defaults to common support and applies to rank maps,
+label statistics, axis correlations, local fingerprints/PCoA and global/local
+comparisons together. It does not just recolor a plot. Switching requires no
+model fitting, assignment or energy recomputation.
+
+Common support is computed once over every structure in the run. Focusing on a
+pair, category or saved residue region never narrows the state scope. Regional
+views first use the original structural support, then restrict node/edge terms.
+Incident edges retain their observed endpoints outside the selected region.
+Adding/removing structures requires a benchmark rebuild and can change both
+common scores and within-set ranks.
+
+Raw scores use per-structure observed terms and can reflect differences in
+coverage. Raw fingerprints preserve missing features as NaN. Distances requiring
+missing features are unavailable; PCoA is unavailable for incomplete distance
+matrices. No zeros, pair-specific intersections or imputations are silently
+introduced. Scores/ranks/statistics remain available when supported even if raw
+local-distance geometry is unavailable.
+
+The parameter/MD-reference hotspot rankings are distinct analyses: they retain
+their explicitly documented model/reference support and are not static-state
+common-support scores.
+
+Support scope, selected state IDs, mask hashes/counts, PDB/mapping/sample/model
+provenance, basis hash and scoring implementation identity are persisted in the
+metadata, `supports.json` and NPZ masks. Default distance/pair CSVs describe the
+common view; `raw_*.csv` files describe raw-derived geometry. Both variants are
+available in the summary and NPZ.
+
+**Rerun existing benchmarks to persist the new explicit support provenance and
+consistent raw-derived views.** Legacy results are not modified; their raw view
+is disabled with an explanation. Ordinary MD model-pair delta-energy analyses
+are unchanged. See [Common-support scoring](common_support.md).

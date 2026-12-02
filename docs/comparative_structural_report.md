@@ -27,11 +27,12 @@ The report displays this caveat, not just this documentation.
   Create custom selections or OR-block combinations in **Structures & selections**.
   The report snapshots their definitions and resolved canonical keys; it does not
   introduce another selection language or infer named biological motifs.
-- **Include interactions:** default on. Each region contains its selected nodes
+- **Scored terms:** nodes + edges by default; nodes only or edges only are also supported. Each region contains its selected nodes
   and every model-union edge touching at least one selected node. Each edge is
   counted once within a region. Disjoint residue sets can still overlap in edges.
-- **Support mode:** Reports support `common_support` only. Raw partial scores are
-  not silently substituted. API/CLI accept explicit assigned `state_samples` if
+- **Support mode:** `common_support` (default) fixes one intersection over every
+  selected state. `raw` uses each state's own observed terms; raw totals can
+  therefore reflect different coverage. API/CLI accept explicit assigned `state_samples` if
   a state has several assignments; the web shortcut otherwise reports ambiguity.
 
 Build descriptors first. Missing cluster assignments can be generated in the
@@ -132,7 +133,8 @@ Example configuration:
   "axis": {"model_a_id": "MODEL_A", "model_b_id": "MODEL_B"},
   "selection_ids": ["PIF_SELECTION_ID", "NPXXY_SELECTION_ID"],
   "include_edges": true,
-  "score_mode": "common_support"
+  "support_mode": "common_support",
+  "term_mode": "both"
 }
 ```
 
@@ -165,7 +167,7 @@ identities use the **system canonical reference**, not necessarily the numbering
 of the PDB currently displayed. The existing structural mapping connects these
 identities to the selected structure.
 
-Only the common-support mask fixed across **all states in the original report**
+In common-support mode, only the mask fixed across **all states in the original report**
 is used. A term missing in a third state remains excluded even if both displayed
 states have it. Excluded terms are listed separately with available source and
 destination values; missing values are shown as unavailable, never an observed
@@ -240,3 +242,36 @@ To include a focused decomposition, add all three:
 You can also append `--export report.zip` when building a report with `--config`
 or `--interactive`. Saved report regions are snapshots: editing/deleting the
 original saved selection does not alter an existing report or its export.
+
+
+## Explicit Support Modalities
+
+The new-report dialog and console now ask for **Score support** and **Scored
+terms** independently. Defaults are `common_support` and `both`; terms can also
+be `nodes` or `edges`. A live preview in the web dialog shows supported/total
+nodes and edges for the complete state list. Where assignments do not yet exist,
+it is explicitly labeled a mapping-based upper bound; the worker freezes actual
+support after assignments are available.
+
+Support is part of the numerical report configuration, not a display filter.
+Selecting raw or changing the scored term mode creates a separate report, reusing
+cached masked decompositions. Every score, rank, regional heatmap and pairwise
+change uses that report's selected support. The drill-down's display filters
+still change only which terms are shown.
+
+Raw mode exposes per-state coverage, raw/node/edge totals and coverage warnings.
+If a term exists in only one of a focused pair, its local difference is missing,
+not a difference from zero. Drill-down separately reports source-only and
+destination-only observed totals and their unmatched-coverage change. Thus the
+raw total difference can include both paired local changes and changing coverage.
+An entirely unsupported component/region remains unavailable.
+
+Metadata includes `support_mode`, `support_scope`, `support_state_ids`, structural
+common counts, mask hash, model/sample/PDB/mapping provenance, canonical-basis
+hash, scoring/support-implementation hashes and a derived configuration hash.
+The NPZ stores observation masks, support node/edge masks, the effective scoring
+mask and full masked terms. Exports preserve all of these.
+
+**Existing reports remain unchanged. Rerun comparative reports to obtain the new
+support snapshots/configuration and to enable raw support.** No Potts refit is
+needed; valid decomposition caches are reused. See [Common-support scoring](common_support.md).
