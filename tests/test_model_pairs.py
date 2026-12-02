@@ -1,4 +1,5 @@
 import pytest
+from itertools import combinations, permutations
 
 from phase.potts.model_pairs import model_pairs, run_model_pairs
 
@@ -6,6 +7,15 @@ from phase.potts.model_pairs import model_pairs, run_model_pairs
 def test_all_unique_pairs_and_orientation():
     assert model_pairs(['a', 'b', 'a', 'c']) == [('a', 'b'), ('a', 'c'), ('b', 'c')]
     assert model_pairs(model_a_id='b', model_b_id='a') == [('b', 'a')]
+
+
+def test_all_pairs_never_includes_reverse_duplicates_for_any_selection_order():
+    expected = {frozenset(pair) for pair in combinations(['a', 'b', 'c', 'd'], 2)}
+    for order in permutations(['a', 'b', 'c', 'd']):
+        pairs = model_pairs(list(order) + list(reversed(order)))
+        assert len(pairs) == 6
+        assert {frozenset(pair) for pair in pairs} == expected
+        assert all((b, a) not in pairs for a, b in pairs)
 
 
 @pytest.mark.parametrize('kwargs', [{}, {'model_ids': ['a', 'a']},

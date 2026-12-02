@@ -76,22 +76,24 @@ export default function AnalysisStateUpdates({ projectId, systemId, clusterId, a
     } catch (e) { setError(e.message); } finally { setBusy(false); }
   };
 
+  const entries = analyses.map((analysis) => ({ analysis, item: coverage.find((c) => c.analysis_id === analysis.analysis_id && c.analysis_type === analysis.analysis_type) })).filter(({ item }) => item);
+  const uncovered = entries.filter(({ item }) => !item.not_applicable && item.missing_states?.length);
+  const failedChecks = entries.filter(({ item }) => item.error).length;
+
   return <section className="space-y-2 rounded border border-gray-600 p-2 text-sm" aria-label="Analysis state coverage">
     <div className="flex items-center justify-between gap-2"><h3 className="font-semibold">State coverage</h3>
       <button className={button} onClick={() => setRevision((v) => v + 1)} disabled={loading || !!job || busy} title="Check for states added since the analyses ran"><RefreshCw className="mr-1 inline h-3 w-3" />Check</button></div>
     {loading && <p className="text-xs">Checking included states...</p>}
     {error && <p role="alert" className="text-xs text-red-500">{error}</p>}
+    {!loading && failedChecks > 0 && <p role="alert" className="text-xs text-red-500">Coverage unavailable for {failedChecks} analyses. Try Check again.</p>}
     {message && <p role="status" className="text-xs">{message}</p>}
     {job && <div role="status"><p className="text-xs">{status?.meta?.status || 'Update queued'} · {status?.meta?.progress || 0}%</p><progress className="w-full" max="100" value={status?.meta?.progress || 0} /></div>}
-    {!loading && analyses.map((analysis) => {
-      const item = coverage.find((c) => c.analysis_id === analysis.analysis_id && c.analysis_type === analysis.analysis_type);
-      if (!item) return null;
+    {!loading && !error && !failedChecks && !uncovered.length && <p className="text-xs">No analyses with uncovered states.</p>}
+    {!loading && uncovered.map(({ analysis, item }) => {
       return <div key={`${analysis.analysis_type}:${analysis.analysis_id}`} className="space-y-1 border-t border-gray-600 pt-2">
         <p className="break-words text-xs font-medium">{analysis.name || `${analysis.model_a_name || analysis.model_a_id} / ${analysis.model_b_name || analysis.model_b_id}`}</p>
-        {item.error ? <p className="text-xs text-red-500">Coverage unavailable: {item.error}</p> : item.not_applicable ? <p className="text-xs">{item.not_applicable}</p> : item.missing_states.length ? <>
-          <p className="text-xs">{item.missing_states.length} states not included · {item.missing_states.filter((s) => s.eligible).length} ready to add</p>
-          <button className={`${button} text-blue-500`} disabled={!!job || busy} onClick={() => open(analysis, item)}>Review &amp; update</button>
-        </> : <p className="text-xs">All eligible states included.</p>}
+        <p className="text-xs">{item.missing_states.length} states not included · {item.missing_states.filter((s) => s.eligible).length} ready to add</p>
+        <button className={`${button} text-blue-500`} disabled={!!job || busy} onClick={() => open(analysis, item)}>Review &amp; update</button>
       </div>;
     })}
     {dialog && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">

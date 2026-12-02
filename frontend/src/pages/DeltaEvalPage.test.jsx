@@ -8,6 +8,7 @@ jest.mock('../api/projects');
 jest.mock('../api/jobs');
 jest.mock('react-plotly.js', () => () => null);
 jest.mock('../components/common/HelpDrawer', () => () => null);
+jest.mock('../components/common/AnalysisStateUpdates', () => () => <section aria-label="Analysis state coverage">State coverage</section>);
 jest.mock('../components/common/EnergyDistributionPlot', () => ({
   __esModule: true, default: () => null, EnergySeriesSelectorButton: () => null,
   buildEnergyDistributionPlot: () => ({ data: [], layout: {} }), pickEnergyColor: () => '#000000',
@@ -37,4 +38,19 @@ test('delta energy advanced dialog queues all unique pairs with the same sample 
   const bodies = jobs.submitDeltaEnergyJob.mock.calls.map(([body]) => body);
   expect(bodies.map((p) => [p.model_a_id, p.model_b_id])).toEqual([['a', 'b'], ['a', 'c'], ['b', 'c']]);
   expect(bodies.every((p) => p.sample_ids.join(',') === 'md1' && Object.keys(p.frame_limits).length === 0)).toBe(true);
+});
+
+test('existing analysis selection appears before the state coverage panel', async () => {
+  jest.clearAllMocks();
+  projects.fetchSystem.mockResolvedValue({ name: 'System', metastable_clusters: [{ cluster_id: 'c', path: 'cluster.npz', potts_models: [], samples: [] }] });
+  projects.fetchClusterAnalyses.mockResolvedValue({ analyses: [{ analysis_id: 'saved', analysis_type: 'delta_energy', model_a_name: 'Endpoint A', model_b_name: 'Endpoint B' }] });
+  projects.fetchClusterUiSetups.mockResolvedValue({ setups: [] });
+  projects.fetchClusterAnalysisData.mockResolvedValue({ metadata: {}, data: { sample_ids: [] } });
+  projects.fetchPottsClusterInfo.mockResolvedValue({});
+  render(<MemoryRouter initialEntries={['/projects/p/systems/s/sampling/delta_eval?cluster_id=c']} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+    <Routes><Route path="/projects/:projectId/systems/:systemId/sampling/delta_eval" element={<DeltaEvalPage />} /></Routes>
+  </MemoryRouter>);
+  const analysis = await screen.findByRole('button', { name: /Endpoint A vs Endpoint B/ });
+  const coverage = screen.getByRole('region', { name: 'Analysis state coverage' });
+  expect(analysis.compareDocumentPosition(coverage) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });

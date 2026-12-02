@@ -1333,7 +1333,6 @@ export default function DeltaEvalPage() {
 
           <div className="border-t border-gray-700 pt-4 space-y-2">
             <h3 className="text-sm font-semibold text-white">Available analyses</h3>
-            {!!matchingAnalyses.length && <AnalysisStateUpdates projectId={projectId} systemId={systemId} clusterId={selectedClusterId} analyses={matchingAnalyses} onUpdated={async (metadata) => { analysisDataCacheRef.current = {}; await loadAnalyses(); if (metadata?.analysis_id) setSelectedAnalysisId(metadata.analysis_id); }} />}
             {analysesError ? <ErrorMessage message={analysesError} /> : null}
             <div className="space-y-2 max-h-72 overflow-auto pr-1">
               {matchingAnalyses.map((analysis) => {
@@ -1376,6 +1375,7 @@ export default function DeltaEvalPage() {
               {!matchingAnalyses.length ? <p className="text-xs text-gray-500">No {activeAnalysisType.replace('_', ' ')} analyses yet.</p> : null}
             </div>
           </div>
+          {!!matchingAnalyses.length && <AnalysisStateUpdates projectId={projectId} systemId={systemId} clusterId={selectedClusterId} analyses={matchingAnalyses} onUpdated={async (metadata) => { analysisDataCacheRef.current = {}; await loadAnalyses(); if (metadata?.analysis_id) setSelectedAnalysisId(metadata.analysis_id); }} />}
         </section>
 
         <section className="space-y-4">

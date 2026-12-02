@@ -5,6 +5,20 @@ test('three models generate three oriented pairs without duplicates', () => {
   expect(() => modelPairs(['a', 'a'])).toThrow(/at least two/);
 });
 
+test.each([
+  ['a', 'b', 'c', 'd'],
+  ['d', 'c', 'b', 'a'],
+  ['c', 'a', 'd', 'b'],
+])('all-pairs selection starting with %s submits each unordered pair only once', async (...order) => {
+  const pairs = modelPairs([...order, ...order.slice().reverse()]);
+  const submit = jest.fn(async (a, b) => ({ job_id: `${a}-${b}` }));
+  await submitModelPairs(pairs, submit);
+  const unordered = submit.mock.calls.map(([a, b]) => JSON.stringify([a, b].sort()));
+  expect(submit).toHaveBeenCalledTimes(6);
+  expect(new Set(unordered).size).toBe(6);
+  for (const [a, b] of pairs) expect(pairs).not.toContainEqual([b, a]);
+});
+
 test('submits independent jobs and continues after submission failures', async () => {
   const submit = jest.fn(async (a, b) => {
     if (a === 'a' && b === 'c') throw new Error('invalid references');

@@ -60,3 +60,37 @@ test('reports submission and worker errors rather than presenting an update as s
   fireEvent.click(screen.getByRole('button', { name: 'Update with 2 states' }));
   expect(await screen.findByText('Assignment failed')).toBeInTheDocument();
 });
+
+test('lists only analyses with uncovered states, including states not ready to add', async () => {
+  const complete = { analysis_id: 'complete', analysis_type: 'delta_energy', name: 'Already covered' };
+  const parameter = { analysis_id: 'parameter', analysis_type: 'model_pair_hotspots', name: 'Parameter only' };
+  const blocked = { analysis_id: 'blocked', analysis_type: 'delta_energy', name: 'Needs descriptors' };
+  requestJSON.mockResolvedValue({ analyses: [...coverage.analyses,
+    { ...complete, missing_states: [] },
+    { ...parameter, missing_states: [], not_applicable: 'No state evaluation.' },
+    { ...blocked, missing_states: [{ state_id: 'unbuilt', eligible: false }] },
+  ] });
+  page({ analyses: [...analyses, complete, parameter, blocked] });
+  expect(await screen.findByText('Needs descriptors')).toBeInTheDocument();
+  expect(screen.getByText('INzma / FANG')).toBeInTheDocument();
+  expect(screen.queryByText('Already covered')).not.toBeInTheDocument();
+  expect(screen.queryByText('Parameter only')).not.toBeInTheDocument();
+  expect(screen.getAllByRole('button', { name: 'Review & update' })).toHaveLength(2);
+});
+
+test('keeps a compact empty message and manual check when all analyses are covered', async () => {
+  requestJSON.mockResolvedValue({ analyses: [{ ...analyses[0], missing_states: [] }] });
+  page();
+  expect(await screen.findByText('No analyses with uncovered states.')).toBeInTheDocument();
+  expect(screen.queryByText('INzma / FANG')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Review & update' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Check' })).toBeEnabled();
+});
+
+test('failed checks are reported without listing them as uncovered or fully covered', async () => {
+  requestJSON.mockResolvedValue({ analyses: [{ ...analyses[0], missing_states: [], error: 'Unreadable metadata' }] });
+  page();
+  expect(await screen.findByRole('alert')).toHaveTextContent('Coverage unavailable for 1 analyses');
+  expect(screen.queryByText('INzma / FANG')).not.toBeInTheDocument();
+  expect(screen.queryByText('No analyses with uncovered states.')).not.toBeInTheDocument();
+});
