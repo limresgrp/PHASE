@@ -1,0 +1,173 @@
+{
+  "states": [
+    {
+      "state_id": "09bd26ce-42ac-48bf-b739-a08da07cc59c",
+      "name": "5MZJ"
+    },
+    {
+      "state_id": "1ef45459-52f7-4f5b-83ae-8949fd07257f",
+      "name": "8PWN"
+    },
+    {
+      "state_id": "29161580-95f4-4b46-9233-634676d8bc4f",
+      "name": "8A2O"
+    }
+  ],
+  "selections": [
+    {
+      "selection_id": "831dd284-edcb-435f-ab7f-ad65bb484345",
+      "name": "PIF",
+      "residue_indices": [
+        86,
+        183,
+        236
+      ]
+    },
+    {
+      "selection_id": "5534e4b3-8d46-4728-a581-82d1cc2a5b5f",
+      "name": "Toggle",
+      "residue_indices": [
+        240
+      ]
+    },
+    {
+      "selection_id": "41aed70b-7928-4b75-b827-334456c26859",
+      "name": "DRY",
+      "residue_indices": [
+        95,
+        96,
+        97
+      ]
+    },
+    {
+      "selection_id": "814083a5-6f9d-4222-bacb-35d734cba4d8",
+      "name": "Ionic lock",
+      "residue_indices": [
+        222
+      ]
+    },
+    {
+      "selection_id": "572b8e64-6f97-4f03-a357-d5e69cec24ae",
+      "name": "NPxxY",
+      "residue_indices": [
+        278,
+        279,
+        282
+      ]
+    },
+    {
+      "selection_id": "0798b419-c230-4377-bfa9-fc5394b9dcb9",
+      "name": "Obs microswitches",
+      "residue_indices": [
+        78,
+        82,
+        86,
+        240,
+        271
+      ]
+    },
+    {
+      "selection_id": "f66d681d-0593-474c-8b61-af3a03342efc",
+      "name": "Extended microswitches",
+      "residue_indices": [
+        78,
+        82,
+        86,
+        89,
+        92,
+        95,
+        96,
+        97,
+        183,
+        188,
+        191,
+        192,
+        194,
+        195,
+        199,
+        222,
+        224,
+        229,
+        232,
+        233,
+        236,
+        240,
+        271,
+        278,
+        279,
+        282,
+        285,
+        287
+      ]
+    }
+  ],
+  "expected_global_scores": [
+    50.155268305247304,
+    43.06558157122752,
+    59.326825592408966
+  ],
+  "expected_selection_scores": [
+    [
+      0.057378080274376964,
+      -9.305781891221561e-25,
+      -0.42269745692610755,
+      -0.61371126132352,
+      3.737249852216337,
+      0.17339927756360574,
+      4.3854218993592795
+    ],
+    [
+      -1.344485601498968,
+      -9.305781891221561e-25,
+      -0.42269745692610755,
+      1.380191631615162,
+      3.833762157766614,
+      2.9635763980803036,
+      4.41598865331191
+    ],
+    [
+      -0.8350138124965493,
+      -9.305781891221561e-25,
+      -0.42269745692610755,
+      1.2679014642323767,
+      4.227704343327787,
+      -2.5772479022187853,
+      2.685599500253713
+    ]
+  ],
+  "expected_order": [
+    "8PWN",
+    "5MZJ",
+    "8A2O"
+  ],
+  "provenance": {
+    "benchmark_id": "bbb9c65d-3a00-42ed-a2c7-a771664f4ad0",
+    "delta_energy_id": "046bf699-dd2a-52cd-8322-76df5910ac21",
+    "axis": {
+      "model_a_id": "4f6bc394-9b7e-452a-a8a3-6c0e0024ec0a",
+      "model_b_id": "935e4f07-c51f-4e92-89ae-d97add5e69d9",
+      "name": null,
+      "reference_a": [
+        "94bc3c0f-c8ac-4e0e-875b-41055d33d1e1"
+      ],
+      "reference_b": [
+        "f8df7b14-ed36-459a-b091-cb5a95d24fb3"
+      ]
+    },
+    "models": [
+      {
+        "model_id": "4f6bc394-9b7e-452a-a8a3-6c0e0024ec0a",
+        "name": "ai_prod_INzma (INzma) (combined)",
+        "sha256": "4c2af4909008ffbd84ed1016f9f0cb15ac7d75006c149af5d969965c12d2c701",
+        "path": "clusters/9ef307d3-caa2-48db-9774-3771439d10f7/potts_models/4f6bc394-9b7e-452a-a8a3-6c0e0024ec0a/ai_prod_INzma_INzma_combined.npz"
+      },
+      {
+        "model_id": "935e4f07-c51f-4e92-89ae-d97add5e69d9",
+        "name": "ai_prod_Theo (Theo) (combined)",
+        "sha256": "2930f2821523a5b6e415332077b563516b0ca492afbcfd44dd2e0c2d0b5811c9",
+        "path": "clusters/9ef307d3-caa2-48db-9774-3771439d10f7/potts_models/935e4f07-c51f-4e92-89ae-d97add5e69d9/ai_prod_Theo_Theo_combined.npz"
+      }
+    ],
+    "independently_checked": "Stored benchmark float64 terms cross-checked against separate stored delta-energy float32 components, atol/rtol 2e-6; expected sums use a direct boolean common-support reduction, independent of the report aggregator."
+  }
+}

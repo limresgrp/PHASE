@@ -1149,6 +1149,7 @@ export default function DeltaEvalPage() {
           </p>
         </div>
         <div className="flex items-center gap-2">
+          <button type="button" onClick={() => navigate(`/projects/${projectId}/systems/${systemId}/sampling/comparative_report${buildSamplingSuffix(selectedClusterId)}`)} className="rounded-md border border-gray-700 px-3 py-2 text-sm">Comparative report</button>
           <button
             type="button"
             onClick={() => navigate(`/projects/${projectId}/systems/${systemId}/sampling/delta_commitment_3d${buildSamplingSuffix(selectedClusterId)}`)}

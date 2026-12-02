@@ -1,0 +1,84 @@
+import os
+from types import SimpleNamespace
+
+import pytest
+
+os.environ.setdefault('PHASE_DATA_ROOT', '/tmp/phase-comparative-api-tests')
+fastapi = pytest.importorskip('fastapi')
+pytest.importorskip('httpx')
+from fastapi.testclient import TestClient
+from backend.api.v1.routes import comparative_report as routes
+from backend import comparative_report_tasks as tasks
+from tests.test_experimental_benchmark import store
+from tests.test_comparative_report import prepared
+
+BASE = '/projects/p/systems/s/comparative-reports'
+
+
+@pytest.fixture
+def client(prepared, monkeypatch):
+    monkeypatch.setattr(routes, 'project_store', prepared)
+    app = fastapi.FastAPI(); app.include_router(routes.router)
+    queued = []
+    class Queue:
+        def enqueue(self, function, **params):
+            queued.append((function, params))
+            return SimpleNamespace(id=params['job_id'])
+    app.dependency_overrides[routes.get_queue] = lambda: Queue()
+    with TestClient(app) as http:
+        yield http, queued, prepared
+
+
+def body():
+    return dict(cluster_id='c', state_ids=['s0', 's1', 's2'], axis={'model_a_id': 'a', 'model_b_id': 'b'}, selection_ids=['left'])
+
+
+def test_context_and_missing_dependencies_submit_only_one_background_job(client):
+    http, queued, store = client
+    context = http.get(BASE + '/context?cluster_id=c')
+    assert context.status_code == 200, context.text
+    assert len(context.json()['states']) == 4
+    assert len(context.json()['selections']) == 2
+    submitted = http.post(BASE + '/analyses', json=body())
+    assert submitted.status_code == 200, submitted.text
+    assert len(queued) == 1 and queued[0][0] == 'backend.comparative_report_tasks.run_report_job'
+    assert queued[0][1]['args'][2]['score_mode'] == 'common_support'
+    assert not list(store.root.glob('analyses/comparative_structural_report/*'))
+
+
+@pytest.mark.parametrize('change', [{'state_ids': ['s0']}, {'state_ids': ['s0', 's0']}, {'state_ids': ['s0', 'unknown']},
+    {'selection_ids': ['absent']}, {'axis': {'model_a_id': 'a', 'model_b_id': 'a'}}, {'score_mode': 'raw'}])
+def test_invalid_requests_do_not_enqueue(client, change):
+    http, queued, _ = client
+    assert http.post(BASE + '/analyses', json={**body(), **change}).status_code in (400, 422)
+    assert not queued
+
+
+def test_single_worker_progress_result_roundtrip_and_failures(client, monkeypatch):
+    http, _, store = client
+    monkeypatch.setattr(tasks, 'ProjectStore', lambda: store)
+    job = SimpleNamespace(meta={}, save_meta=lambda: None)
+    monkeypatch.setattr(tasks, 'get_current_job', lambda: job)
+    params = body(); params.pop('cluster_id')
+    reference = dict(project_id='p', system_id='s', cluster_id='c')
+    result = tasks.run_report_job('job', reference, params)
+    assert result['status'] == 'finished' and job.meta['progress'] == 100
+    response = http.get(f"{BASE}/analyses/{result['results']['analysis_id']}?cluster_id=c")
+    assert response.status_code == 200, response.text
+    assert len(response.json()['pairs']) == 3
+    assert response.json()['caveat']
+    assert 'term_contributions' not in response.json()
+    with pytest.raises(ValueError):
+        tasks.run_report_job('failure', reference, {**params, 'state_ids': ['s0']})
+    assert job.meta['error']
+    assert http.get(BASE + '/analyses/not-a-uuid?cluster_id=c').status_code == 400
+
+
+def test_health_cleanup_treats_report_inputs_as_required_dependencies():
+    from backend.api.v1.analysis_cleanup import _analysis_is_orphan
+    meta = {'analysis_type': 'comparative_structural_report', 'state_ids': ['s0', 's1'],
+            'sample_ids': ['s0', 's1'], 'model_ids': ['a', 'b'], 'selection_ids': ['saved-selection']}
+    assert not _analysis_is_orphan(meta, {'s0', 's1'}, {'a', 'b'}, {'s0', 's1'})
+    assert _analysis_is_orphan(meta, {'s0'}, {'a', 'b'}, {'s0', 's1'})
+    assert _analysis_is_orphan(meta, {'s0', 's1'}, {'a'}, {'s0', 's1'})
+    assert _analysis_is_orphan(meta, {'s0', 's1'}, {'a', 'b'}, {'s0'})

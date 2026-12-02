@@ -1,0 +1,349 @@
+"""Comparative reports aggregate existing masked Hamiltonian terms, never fit models."""
+from datetime import datetime, timezone
+import csv
+import hashlib
+import itertools
+import inspect
+import json
+from pathlib import Path
+import tempfile
+import uuid
+
+import numpy as np
+
+from phase.analysis.experimental_benchmark import (clean_json, load_benchmark_models, _read_sample,
+                                                  term_values, score_terms, percentiles)
+from phase.common.residue_selections import selected_residue_indices_from_setup
+from phase.potts.hotspots import contrast_models, is_full_model
+from phase.potts.masking import observed_labels
+from phase.services.project_store import _write_json
+
+ANALYSIS_TYPE = 'comparative_structural_report'
+SCHEMA_VERSION = 1
+CAVEAT = ('PHASE contributions are model-score decomposition terms, not calibrated free energies. '
+          'They do not establish causal mechanisms or infer biological activation.')
+
+
+def _digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+def _state_metadata(state):
+    alignment = getattr(state, 'reference_alignment', None) or {}
+    # Do not ship the full per-atom/residue correspondence to the setup table.
+    return {key: alignment[key] for key in ('provenance', 'pdb_id', 'target_chain_id', 'identity', 'coverage', 'warnings') if key in alignment}
+
+
+def cluster_directory(store, project, system, cluster):
+    entry = store.get_cluster_entry(project, system, cluster)
+    path = store.resolve_path(project, system, entry['path'])
+    return path if path.is_dir() else path.parent
+
+
+def load_selections(directory, ids, keys):
+    if not ids or len(set(ids)) != len(ids):
+        raise ValueError('Select one or more distinct saved residue selections.')
+    selections = []
+    root = (directory / 'ui_setups').resolve()
+    for identifier in ids:
+        path = (root / f'{identifier}.json').resolve()
+        if path.parent != root:
+            raise ValueError('Invalid selection identifier.')
+        setup = json.loads(path.read_text())
+        if not isinstance(setup, dict):
+            raise ValueError('Invalid saved selection.')
+        if setup.get('setup_type') != 'residue_selection':
+            raise ValueError('Choose saved residue selections from this cluster.')
+        payload = setup.get('payload') or {}
+        if not isinstance(payload, dict):
+            raise ValueError('Invalid saved selection payload.')
+        if not payload.get('blocks'):
+            payload = {**payload, 'blocks': [{'residue_indices': payload.get('selected_residue_indices', [])}]}
+        indices = sorted(selected_residue_indices_from_setup(payload, keys))
+        if not indices:
+            raise ValueError(f"Selection {setup.get('name') or identifier} matches no canonical residues.")
+        selections.append({'selection_id': identifier, 'name': setup.get('name') or identifier,
+                           'residue_indices': indices, 'residue_keys': [keys[i] for i in indices],
+                           'snapshot': setup, 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()})
+    return selections
+
+
+def aggregate_report(terms, residue_keys, edges, states, selections, *, include_edges=True, declared_partition=False):
+    """Pure common-support aggregation; all differences are destination minus source."""
+    terms = np.asarray(terms, dtype=float)
+    edges = np.asarray(edges, dtype=int).reshape(-1, 2)
+    n = len(residue_keys)
+    if len(states) < 2 or len({s['state_id'] for s in states}) != len(states):
+        raise ValueError('Select at least two distinct states.')
+    if terms.shape != (len(states), n + len(edges)) or np.isinf(terms).any():
+        raise ValueError('Invalid masked decomposition shape or values.')
+    common = np.isfinite(terms).all(axis=0)
+    enabled = np.r_[np.ones(n, bool), np.full(len(edges), bool(include_edges))]
+    common &= enabled
+    masks = []
+    for selection in selections:
+        nodes = np.zeros(n, bool)
+        indices = selection['residue_indices']
+        if not indices or any(i < 0 or i >= n for i in indices):
+            raise ValueError('A selection has no valid canonical residues.')
+        nodes[indices] = True
+        edge_mask = nodes[edges].any(axis=1) & bool(include_edges)
+        masks.append(np.r_[nodes, edge_mask])
+    if not masks:
+        raise ValueError('Select at least one residue selection.')
+    masks = np.asarray(masks)
+    multiplicity = masks.sum(axis=0)
+    overlap = bool((multiplicity > 1).any())
+    exhaustive = bool(np.all(multiplicity[enabled] == 1))
+    if declared_partition and (overlap or not exhaustive):
+        raise ValueError('Declared partition must cover every enabled node/edge exactly once.')
+    global_scores = score_terms(terms, common)
+    selection_scores = np.column_stack([score_terms(terms, mask & common) for mask in masks])
+    ranks = percentiles(global_scores)
+    global_delta = global_scores[None, :] - global_scores[:, None]
+    selection_delta = selection_scores[None, :, :] - selection_scores[:, None, :]
+    coverage = []
+    for sid, state in enumerate(states):
+        for index, mask in [(-1, enabled)] + list(enumerate(masks)):
+            obs = np.isfinite(terms[sid]) & mask
+            nt, et = int(mask[:n].sum()), int(mask[n:].sum())
+            nc, ec = int(obs[:n].sum()), int(obs[n:].sum())
+            coverage.append({'state_id': state['state_id'], 'selection_id': selections[index]['selection_id'] if index >= 0 else '_global',
+                             'observed_nodes': nc, 'observed_edges': ec, 'total_nodes': nt, 'total_edges': et,
+                             'node_coverage': nc / nt if nt else None, 'edge_coverage': ec / et if et else None,
+                             'common_nodes': int((mask & common)[:n].sum()), 'common_edges': int((mask & common)[n:].sum()),
+                             'poor_support': bool((nt and nc / nt < .8) or (et and ec / et < .8))})
+    overlaps = [{'selection_a': selections[i]['selection_id'], 'selection_b': selections[j]['selection_id'],
+                 'shared_nodes': int((masks[i] & masks[j])[:n].sum()), 'shared_edges': int((masks[i] & masks[j])[n:].sum())}
+                for i, j in itertools.combinations(range(len(selections)), 2)]
+    pairs = []
+    poor_states = {r['state_id'] for r in coverage if r['poor_support']}
+    for i, j in itertools.combinations(range(len(states)), 2):
+        delta = selection_delta[i, j]
+        denominator = np.abs(delta[np.isfinite(delta)]).sum()
+        order = sorted(range(len(selections)), key=lambda k: (-abs(delta[k]) if np.isfinite(delta[k]) else np.inf, k))
+        rows = [{'selection_id': selections[k]['selection_id'], 'name': selections[k]['name'],
+                 'delta': delta[k], 'absolute_change': abs(delta[k]), 'rank': rank + 1,
+                 'share_absolute_selected_change': abs(delta[k]) / denominator if np.isfinite(delta[k]) and denominator > 0 else np.nan}
+                for rank, k in enumerate(order)]
+        positive = next((r for r in rows if np.isfinite(r['delta']) and r['delta'] > 0), None)
+        negative = next((r for r in rows if np.isfinite(r['delta']) and r['delta'] < 0), None)
+        value = global_delta[i, j]
+        number = f'{value:+.6g}' if np.isfinite(value) else 'unavailable'
+        explanation = f"{states[i]['name']} to {states[j]['name']}: global score change {number} (E(model A) - E(model B), destination minus source)."
+        if positive:
+            explanation += f" Largest positive selected-region change: {positive['name']} ({positive['delta']:+.6g}, toward model B)."
+        if negative:
+            explanation += f" Largest negative selected-region change: {negative['name']} ({negative['delta']:+.6g}, toward model A)."
+        explanation += (' Selections overlap; these are not additive fractions of the global difference.' if overlap else
+                        ' Selected terms form a complete partition.' if exhaustive else ' Selections do not exhaust the global score.')
+        if states[i]['state_id'] in poor_states or states[j]['state_id'] in poor_states:
+            explanation += ' Warning: some selections have poor observed coverage; inspect QC.'
+        if any(not np.isfinite(r['delta']) for r in rows):
+            explanation += ' Some regions have no common support; their change is unavailable, not zero.'
+        pairs.append({'state_a_id': states[i]['state_id'], 'state_b_id': states[j]['state_id'], 'i': i, 'j': j,
+                      'global_delta': value, 'selections': rows, 'explanation': explanation})
+    selected = [{**s, 'node_count': int(masks[k, :n].sum()), 'edge_count': int(masks[k, n:].sum())} for k, s in enumerate(selections)]
+    report = {'schema_version': SCHEMA_VERSION, 'caveat': CAVEAT, 'score_definition': 'E(model A) - E(model B)',
+              'difference_definition': 'score(destination state) - score(source state)', 'support_mode': 'common_support',
+              'edge_policy': 'incident: either selected endpoint; each edge counted once within a selection',
+              'orientation': 'positive change toward model B; negative toward model A; not a biological-state classification',
+              'states': states, 'selections': selected, 'global_scores': global_scores, 'global_ranks': ranks,
+              'global_delta': global_delta, 'selection_scores': selection_scores, 'pairs': pairs,
+              'coverage': coverage, 'selection_overlap': overlaps, 'overlap': overlap, 'exhaustive_partition': exhaustive,
+              'declared_partition': bool(declared_partition),
+              'share_label': 'Share of absolute selected-set change (not a fraction of global score change)',
+              'common_nodes': int(common[:n].sum()), 'common_edges': int(common[n:].sum()),
+              'warnings': (["Selections overlap in nodes and/or incident edges."] if overlap else []) +
+                          (["No globally common supported terms; global scores are unavailable."] if not common.any() else [])}
+    arrays = dict(term_contributions=terms, common_support=common, selection_term_masks=masks,
+                  global_scores=global_scores, global_ranks=ranks, global_delta=global_delta,
+                  selection_scores=selection_scores, selection_delta=selection_delta, edges=edges,
+                  residue_keys=np.asarray(residue_keys, str), state_ids=np.asarray([s['state_id'] for s in states], str),
+                  selection_ids=np.asarray([s['selection_id'] for s in selections], str))
+    return clean_json(report), arrays
+
+
+def report_context(store, project, system_id, cluster):
+    system = store.get_system(project, system_id)
+    directory = cluster_directory(store, project, system_id, cluster)
+    with np.load(directory / 'cluster.npz', allow_pickle=False) as data:
+        keys = data['residue_keys'].astype(str).tolist()
+    selections = []
+    for path in sorted((directory / 'ui_setups').glob('*.json')):
+        try:
+            setup = json.loads(path.read_text())
+            if isinstance(setup, dict) and setup.get('setup_type') == 'residue_selection':
+                selections.extend(load_selections(directory, [path.stem], keys))
+        except (ValueError, OSError):
+            continue
+    return {'models': [{'model_id': m['model_id'], 'name': m.get('name') or m['model_id']}
+                       for m in store.list_potts_models(project, system_id, cluster) if is_full_model(m)],
+            'selections': selections,
+            'states': [{'state_id': sid, 'name': s.name, 'pdb': s.pdb_file, 'n_frames': s.n_frames,
+                        'descriptor_ready': bool(s.descriptor_file), 'mapping_ready': bool(set(s.residue_mapping) & set(keys)),
+                        'coverage': len(set(s.residue_mapping) & set(keys)) / len(keys) if keys else None,
+                        'description': getattr(s, 'description', ''),
+                        'metadata': _state_metadata(s)}
+                       for sid, s in sorted(system.states.items(), key=lambda item: item[1].name.casefold())]}
+
+
+def _benchmark_terms(directory, model_provenance, state_id, sample_provenance, keys, edges, loaded):
+    """Reuse only matching model/sample byte snapshots on exactly the same basis."""
+    hashes = {m['model_id']: m['sha256'] for m in model_provenance}
+    wanted = [m['model_id'] for m in model_provenance]
+    for path in sorted((directory / 'analyses' / 'experimental_structure_benchmark').glob('*/analysis_metadata.json')):
+        try:
+            raw = path.read_text()
+            meta = json.loads(raw)
+            if any(next((m.get('sha256') for m in meta['models'] if m['model_id'] == mid), None) != hashes[mid] for mid in wanted):
+                continue
+            if not any(s['sample_id'] == sample_provenance['sample_id'] and s['sha256'] == sample_provenance['sha256'] for s in meta['samples']):
+                continue
+            if meta['parameters']['state_samples'].get(state_id) != sample_provenance['sample_id']:
+                continue
+            axis = next((i for i, c in enumerate(meta['parameters']['contrasts'])
+                         if [c['model_a_id'], c['model_b_id']] in [wanted, wanted[::-1]]), None)
+            if axis is None:
+                continue
+            token = (str(path), hashlib.sha256(raw.encode()).hexdigest())
+            if token not in loaded:
+                with np.load(path.parent / 'analysis.npz', allow_pickle=False) as data:
+                    if data['residue_keys'].astype(str).tolist() != keys:
+                        continue
+                    source_edges = {tuple(e): i for i, e in enumerate(data['edges'].tolist())}
+                    columns = list(range(len(keys))) + [len(keys) + source_edges[tuple(e)] for e in edges]
+                    # Load each matching benchmark tensor once per report, not once per state.
+                    loaded[token] = (data['state_ids'].astype(str).tolist(), data['term_contributions'][axis][:, columns])
+            source_states, values = loaded[token]
+            c = meta['parameters']['contrasts'][axis]
+            return values[source_states.index(state_id)] * (1 if c['model_a_id'] == wanted[0] else -1), str(path.parent.name)
+        except (OSError, ValueError, KeyError, TypeError, StopIteration):
+            continue
+    return None, None
+
+
+def build_comparative_report(project_id, system_id, cluster_id, *, store, state_ids, axis, selection_ids,
+                             include_edges=True, declared_partition=False, score_mode='common_support',
+                             state_samples=None, assign_missing=True, progress_callback=None):
+    if score_mode != 'common_support':
+        raise ValueError('Phase 1 supports common_support scoring only.')
+    system = store.get_system(project_id, system_id)
+    if len(state_ids) < 2 or len(set(state_ids)) != len(state_ids) or not set(state_ids) <= set(system.states):
+        raise ValueError('Select at least two distinct states belonging to this system.')
+    if axis.get('model_a_id') == axis.get('model_b_id') or not axis.get('model_a_id') or not axis.get('model_b_id'):
+        raise ValueError('Choose two different full endpoint models.')
+    directory = cluster_directory(store, project_id, system_id, cluster_id)
+    with np.load(directory / 'cluster.npz', allow_pickle=False) as data:
+        keys = data['residue_keys'].astype(str).tolist()
+    selections = load_selections(directory, selection_ids, keys)
+    models, provenance = load_benchmark_models(store, project_id, system_id, cluster_id, keys, [axis['model_a_id'], axis['model_b_id']])
+    delta = contrast_models(models[axis['model_a_id']], models[axis['model_b_id']])
+    from phase.potts.analysis_run import _compute_delta_energy_components
+    scoring_hash = hashlib.sha256((''.join(inspect.getsource(f) for f in
+                                  (term_values, _compute_delta_energy_components, contrast_models))).encode()).hexdigest()
+    edges = np.asarray(delta.edges, dtype=int).reshape(-1, 2)
+    samples = store.list_samples(project_id, system_id, cluster_id)
+    dependencies, states, values = [], [], []
+    loaded_benchmarks = {}
+    def progress(message, current):
+        if progress_callback:
+            progress_callback(message, current, len(state_ids) + 3)
+    progress('Resolving states and decomposition dependencies', 0)
+    for i, sid in enumerate(state_ids):
+        state = system.states[sid]
+        progress(f'Resolving {state.name}: assignment and cached scoring', i)
+        if state.n_frames != 1 or not state.pdb_file or not state.residue_mapping:
+            raise ValueError(f'{state.name}: use a mapped PDB-only state with exactly one frame; build descriptors first.')
+        mapping = state.residue_mapping
+        if getattr(system, 'reference_pdb_file', None):
+            from phase.workflows.reference_states import canonical_mapping
+            mapping = canonical_mapping(store, system, state)
+            if not mapping:
+                raise ValueError(f'{state.name}: no usable canonical structural mapping.')
+        if not set(mapping) & set(keys):
+            raise ValueError(f'{state.name}: structural mapping does not match this cluster.')
+        candidates = [s for s in samples if s.get('type') == 'md_eval' and s.get('state_id') == sid]
+        explicit = (state_samples or {}).get(sid)
+        if explicit:
+            candidates = [s for s in candidates if s['sample_id'] == explicit]
+        if not candidates and assign_missing and not explicit and state.descriptor_file:
+            from phase.workflows.clustering import evaluate_state_with_models
+            entry = evaluate_state_with_models(project_id, system_id, cluster_id, sid, store=store, workers=1,
+                progress_callback=lambda message, percent: progress(f'{state.name}: {message}', i))
+            store.save_sample_entry(project_id, system_id, cluster_id, entry['sample_id'], entry)
+            candidates = [entry]
+        if len(candidates) != 1:
+            raise ValueError(f'{state.name}: select exactly one assigned MD sample for this state.')
+        sample, sample_provenance = _read_sample(store, project_id, system_id, candidates[0])
+        if sample.labels.ndim != 2 or len(sample.labels) != 1 or (sample.invalid_mask is not None and sample.invalid_mask.any()):
+            raise ValueError(f'{state.name}: exactly one valid assigned frame is required.')
+        if sample.frame_state_ids is not None and any(str(s) not in ('', sid) for s in sample.frame_state_ids):
+            raise ValueError(f'{state.name}: assignment provenance belongs to another state.')
+        observed_labels(sample.labels, delta.K_list())
+        pdb = store.resolve_path(project_id, system_id, state.pdb_file)
+        state_info = {'state_id': sid, 'name': state.name, 'pdb': state.pdb_file,
+                      'pdb_sha256': hashlib.sha256(pdb.read_bytes()).hexdigest(), 'mapping_sha256': _digest(mapping),
+                      'metadata': _state_metadata(state)}
+        key = _digest({'version': SCHEMA_VERSION, 'cluster_id': cluster_id, 'residue_keys': keys, 'models': provenance,
+                       'sample': sample_provenance, 'state': state_info,
+                       'scoring_sha256': scoring_hash})
+        cache = directory / 'comparative_decomposition_cache' / f'{key}.npz'
+        source = 'cache'
+        try:
+            with np.load(cache, allow_pickle=False) as data:
+                terms = np.asarray(data['terms'], dtype=np.float64)
+            if terms.shape != (len(keys) + len(edges),) or np.isinf(terms).any():
+                raise ValueError('Invalid cached decomposition.')
+        except (OSError, ValueError, KeyError):
+            terms, benchmark_id = _benchmark_terms(directory, provenance, sid, sample_provenance, keys, edges, loaded_benchmarks)
+            source = f'benchmark:{benchmark_id}' if terms is not None else 'computed'
+            if terms is None:
+                terms = term_values(delta, sample.labels, delta.edges)[0]
+            terms = np.asarray(terms).copy()
+            mapped = np.array([key in mapping for key in keys])
+            terms[:len(keys)][~mapped] = np.nan
+            terms[len(keys):][~mapped[edges].all(axis=1)] = np.nan
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=cache.parent) as temporary:
+                staged_cache = Path(temporary) / 'terms.npz'
+                np.savez_compressed(staged_cache, terms=terms)
+                staged_cache.replace(cache)
+        dependencies.append({'state_id': sid, **sample_provenance, 'cache_key': key, 'source': source})
+        states.append(state_info); values.append(terms)
+        progress(f"{state.name}: {source}", i + 1)
+    progress('Aggregating common-support selections and pairwise changes', len(states) + 1)
+    report, arrays = aggregate_report(values, keys, edges, states, selections, include_edges=include_edges, declared_partition=declared_partition)
+    identifier = str(uuid.uuid4())
+    metadata = {'analysis_id': identifier, 'analysis_type': ANALYSIS_TYPE, 'schema_version': SCHEMA_VERSION,
+                'created_at': datetime.now(timezone.utc).isoformat(), 'name': axis.get('display_name') or f"{provenance[0]['name']} / {provenance[1]['name']}",
+                'cluster_id': cluster_id, 'state_ids': state_ids, 'sample_ids': [d['sample_id'] for d in dependencies],
+                'model_ids': list(models), 'models': provenance, 'axis': axis, 'dependencies': dependencies,
+                'model_a_id': axis['model_a_id'], 'model_b_id': axis['model_b_id'],
+                'score_definition': report['score_definition'], 'orientation': report['orientation'],
+                'support_mode': score_mode, 'edge_policy': report['edge_policy'],
+                'selection_ids': selection_ids, 'parameters': {'score_mode': score_mode, 'include_edges': include_edges, 'declared_partition': declared_partition}}
+    report['metadata'] = metadata
+    destination = directory / 'analyses' / ANALYSIS_TYPE / identifier
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    progress('Writing report, tables and deterministic explanations', len(states) + 2)
+    with tempfile.TemporaryDirectory(prefix='.comparative-report-', dir=directory) as temp:
+        staging = Path(temp) / identifier; staging.mkdir()
+        _write_json(staging / 'analysis_metadata.json', metadata)
+        _write_json(staging / 'report_summary.json', report)
+        _write_json(staging / 'selected_states.json', states)
+        _write_json(staging / 'selected_selections.json', selections)
+        np.savez_compressed(staging / 'analysis.npz', **arrays)
+        def table(name, rows):
+            with (staging / name).open('w', newline='') as f:
+                if rows:
+                    writer = csv.DictWriter(f, fieldnames=list(rows[0])); writer.writeheader(); writer.writerows(clean_json(rows))
+        table('global_scores.csv', [{'state_id': s['state_id'], 'score': report['global_scores'][i], 'rank': report['global_ranks'][i]} for i, s in enumerate(states)])
+        table('pairwise_global_differences.csv', [{k: p[k] for k in ('state_a_id', 'state_b_id', 'global_delta')} for p in report['pairs']])
+        table('selection_scores.csv', [{'state_id': s['state_id'], 'selection_id': region['selection_id'], 'score': report['selection_scores'][i][k]} for i, s in enumerate(states) for k, region in enumerate(selections)])
+        table('pairwise_selection_differences.csv', [{'state_a_id': p['state_a_id'], 'state_b_id': p['state_b_id'], **row} for p in report['pairs'] for row in p['selections']])
+        table('selection_contributions.csv', [{'state_a_id': p['state_a_id'], 'state_b_id': p['state_b_id'], **row} for p in report['pairs'] for row in p['selections']])
+        table('coverage.csv', report['coverage']); table('selection_overlap.csv', report['selection_overlap'])
+        staging.replace(destination)
+    progress('Complete', len(states) + 3)
+    return metadata

@@ -426,6 +426,30 @@ def hotspot_comparisons(items, top_k):
     return result
 
 
+
+def load_benchmark_models(store, project_id, system_id, cluster_id, residue_keys, model_ids):
+    """Shared canonical-basis validation and byte-snapshot loading of full models."""
+    model_entries = {m['model_id']: m for m in store.list_potts_models(project_id, system_id, cluster_id)}
+    models, model_provenance = {}, []
+    for identifier in dict.fromkeys(model_ids):
+        entry = model_entries.get(identifier)
+        if not entry or not is_full_model(entry):
+            raise ValueError(f'Endpoint must be a full/combined model in this cluster: {identifier}')
+        raw = store.resolve_path(project_id, system_id, entry['path']).read_bytes()
+        embedded = load_potts_model_metadata(io.BytesIO(raw)) or {}
+        for source in (entry, entry.get('params') or {}, embedded, embedded.get('params') or {}):
+            if source.get('residue_keys') is not None and list(source['residue_keys']) != residue_keys:
+                raise ValueError('Model canonical residue ordering differs from this cluster.')
+            if source.get('cluster_id') and source['cluster_id'] != cluster_id:
+                raise ValueError('Model categorical basis belongs to another cluster.')
+        if not is_full_model({'params': embedded.get('params') or embedded}):
+            raise ValueError('Raw delta patches cannot be endpoint models.')
+        models[identifier] = load_potts_model(io.BytesIO(raw))
+        if len(models[identifier].h) != len(residue_keys):
+            raise ValueError('Model residue count differs from cluster.')
+        model_provenance.append({'model_id': identifier, 'name': entry.get('name') or identifier, 'sha256': hashlib.sha256(raw).hexdigest(), 'path': entry['path']})
+    return models, model_provenance
+
 def run_experimental_benchmark(project_id, system_id, cluster_id, *, store, state_ids, contrasts,
                                scheme_id=None, label_scheme=None, state_samples=None,
                                hotspots_mode='parameter', top_k=20, block_length=50, bootstrap=200, seed=0,
@@ -469,24 +493,8 @@ def run_experimental_benchmark(project_id, system_id, cluster_id, *, store, stat
         residue_keys = archive['residue_keys'].astype(str).tolist()
     model_entries = {m['model_id']: m for m in store.list_potts_models(project_id, system_id, cluster_id)}
     pairs = [(c['model_a_id'], c['model_b_id']) for c in contrasts]
-    models, model_provenance = {}, []
-    for identifier in dict.fromkeys(itertools.chain.from_iterable(pairs)):
-        entry = model_entries.get(identifier)
-        if not entry or not is_full_model(entry):
-            raise ValueError(f'Endpoint must be a full/combined model in this cluster: {identifier}')
-        raw = store.resolve_path(project_id, system_id, entry['path']).read_bytes()
-        embedded = load_potts_model_metadata(io.BytesIO(raw)) or {}
-        for source in (entry, entry.get('params') or {}, embedded, embedded.get('params') or {}):
-            if source.get('residue_keys') is not None and list(source['residue_keys']) != residue_keys:
-                raise ValueError('Model canonical residue ordering differs from this cluster.')
-            if source.get('cluster_id') and source['cluster_id'] != cluster_id:
-                raise ValueError('Model categorical basis belongs to another cluster.')
-        if not is_full_model({'params': embedded.get('params') or embedded}):
-            raise ValueError('Raw delta patches cannot be endpoint models.')
-        models[identifier] = load_potts_model(io.BytesIO(raw))
-        if len(models[identifier].h) != len(residue_keys):
-            raise ValueError('Model residue count differs from cluster.')
-        model_provenance.append({'model_id': identifier, 'name': entry.get('name') or identifier, 'sha256': hashlib.sha256(raw).hexdigest(), 'path': entry['path']})
+    models, model_provenance = load_benchmark_models(store, project_id, system_id, cluster_id, residue_keys,
+                                                    itertools.chain.from_iterable(pairs))
     samples = {s['sample_id']: s for s in store.list_samples(project_id, system_id, cluster_id)}
     selected_samples, labels, sample_provenance, state_provenance = {}, [], [], []
     for i, sid in enumerate(state_ids):

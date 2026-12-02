@@ -397,6 +397,14 @@ The script prompts for the input Cluster NPZ, PLM hyperparameters, and device
 (`auto`, `cuda`, or `cpu`). The fitted model is saved as `potts_model.npz` in the
 chosen results directory.
 
+## Comparative Structural Report
+
+**Comparative Structural Report (Phase 1)** compares two or more PDB-only states
+along a model-pair axis, aggregating saved residue selections with common-support
+masking, explicit overlap QC and reusable decompositions. Open **Comparative report**
+in the web navigation or console cluster menu. See the
+[setup and interpretation guide](docs/comparative_structural_report.md).
+
 ## Experimental Structure Benchmark
 
 Open **Structure benchmark** in the system navigation, or choose **Experimental

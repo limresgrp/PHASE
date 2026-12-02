@@ -8,6 +8,7 @@ from backend.api.v1.routes import (
     analysis,
     analysis_updates,
     clusters,
+    comparative_report,
     descriptors,
     distances,
     jobs,
@@ -31,6 +32,7 @@ api_router.include_router(descriptors.router)
 api_router.include_router(distances.router)
 api_router.include_router(hotspots.router)
 api_router.include_router(experimental_benchmarks.router)
+api_router.include_router(comparative_report.router)
 api_router.include_router(metastable.router)
 api_router.include_router(clusters.router)
 api_router.include_router(analysis.router)

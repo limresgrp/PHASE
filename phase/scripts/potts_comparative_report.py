@@ -1,0 +1,54 @@
+"""Build the same comparative structural report as the webserver, offline."""
+import argparse
+import json
+import os
+from pathlib import Path
+
+
+def interactive_config(context):
+    def choose(label, rows, key, multiple=False):
+        print(label)
+        for i, row in enumerate(rows, 1):
+            print(f"  [{i}] {row['name']}")
+        values = [int(v.strip()) - 1 for v in input('Select numbers, comma separated: ' if multiple else 'Select number: ').split(',') if v.strip()]
+        if not values or len(set(values)) != len(values) or any(v < 0 or v >= len(rows) for v in values) or (not multiple and len(values) != 1):
+            raise ValueError('Choose valid, distinct menu numbers.')
+        return [rows[v][key] for v in values] if multiple else rows[values[0]][key]
+    states = choose('Select mapped PDB-only states:', [s for s in context['states'] if s['n_frames'] == 1 and s['mapping_ready']], 'state_id', True)
+    if len(states) < 2:
+        raise ValueError('Select at least two states.')
+    a = choose('Model A:', context['models'], 'model_id')
+    b = choose('Model B:', context['models'], 'model_id')
+    selections = choose('Saved residue selections:', context['selections'], 'selection_id', True)
+    return dict(state_ids=states, axis={'model_a_id': a, 'model_b_id': b}, selection_ids=selections,
+                include_edges=input('Include incident edges? [Y/n]: ').strip().lower() != 'n')
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--root', default=os.getenv('PHASE_DATA_ROOT', 'data'))
+    parser.add_argument('--project-id', required=True)
+    parser.add_argument('--system-id', required=True)
+    parser.add_argument('--cluster-id', required=True)
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument('--config', help='JSON: state_ids, axis, selection_ids, include_edges (optional)')
+    group.add_argument('--interactive', action='store_true')
+    parser.add_argument('--progress', action='store_true')
+    args = parser.parse_args(argv)
+    root = Path(args.root).expanduser().resolve()
+    os.environ['PHASE_DATA_ROOT'] = str(root)
+    from phase.services.project_store import ProjectStore
+    from phase.potts.comparative_report import report_context, build_comparative_report
+    store = ProjectStore(root / 'projects')
+    params = interactive_config(report_context(store, args.project_id, args.system_id, args.cluster_id)) if args.interactive else json.loads(Path(args.config).read_text())
+    def progress(message, current, total):
+        if args.progress:
+            print(f'[comparative_report] {current}/{total}: {message}')
+    result = build_comparative_report(args.project_id, args.system_id, args.cluster_id,
+                                       store=store, progress_callback=progress, **params)
+    print(json.dumps(result, indent=2))
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

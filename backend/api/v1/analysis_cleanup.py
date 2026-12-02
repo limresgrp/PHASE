@@ -93,7 +93,7 @@ def _extract_sample_refs(meta: dict[str, Any]) -> tuple[set[str], set[str], set[
         direct.update(values)
         essential.update(values)
 
-    if meta.get("analysis_type") in {"model_pair_hotspots", "experimental_structure_benchmark"}:
+    if meta.get("analysis_type") in {"model_pair_hotspots", "experimental_structure_benchmark", "comparative_structural_report"}:
         # Every displayed preference ensemble is part of this compact artifact.
         # Remove it on deletion rather than leave stale table/structure choices.
         values = _coerce_str_list(meta.get("sample_ids"))
@@ -117,7 +117,7 @@ def _extract_model_refs(meta: dict[str, Any]) -> tuple[set[str], set[str]]:
         values = _coerce_str_list(meta.get(key))
         refs.update(values)
         essential.update(values)
-    if meta.get("analysis_type") == "experimental_structure_benchmark":
+    if meta.get("analysis_type") in {"experimental_structure_benchmark", "comparative_structural_report"}:
         refs.update(_coerce_str_list(meta.get("model_ids")))
         essential.update(_coerce_str_list(meta.get("model_ids")))
     return refs, essential
