@@ -14,7 +14,7 @@ const panel = 'rounded-lg border border-gray-700 bg-gray-800 p-4';
 const empty = { models: [], states: [], md_samples: [], label_schemes: [] };
 const blankScheme = { name: '', kind: 'categorical', categoriesText: '', labels: {}, scheme_id: '' };
 const defaults = { state_ids: [], state_samples: {}, contrasts: [], scheme_id: '', name: '', assign_missing: true,
-  hotspots_mode: 'parameter', top_k: 20, block_length: 50, bootstrap: 200, seed: 0,
+  hotspots_mode: 'ensemble', top_k: 20, block_length: 50, bootstrap: 200, seed: 0,
   fingerprint_mode: 'standardized', distance: 'euclidean', positive_label: '', negative_label: '', best_oriented: false,
   bh: true, global_threshold: .15, local_threshold: '' };
 
