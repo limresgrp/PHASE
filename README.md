@@ -416,6 +416,17 @@ It includes residue/edge drill-down, on-demand mapped 3D views, state-by-region
 heatmaps and ZIP downloads (including focused contribution CSVs). Existing
 reports need no recomputation; see the help page for offline export options.
 
+## Label Candidate Discovery
+
+Use **Label candidates** in the system navigation, or the cluster action of the
+same name in `./scripts/phase_console.sh`, to discover label-associated residue
+and interaction terms from saved benchmark/report contributions. No model fitting
+or energy recomputation is needed. Results include exact/Monte Carlo permutation
+tests, separate node/edge FDR, descriptive stability, correlation modules, mapped
+3D inspection and eligibility-gated held-out contribution checks.
+
+See the [inputs, statistical limits and interpretation guide](docs/label_candidate_discovery.md).
+
 ## Experimental Structure Benchmark
 
 Open **Structure benchmark** in the system navigation, or choose **Experimental

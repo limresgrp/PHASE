@@ -13,6 +13,7 @@ const MAIN_DESTINATIONS = [
   { key: 'model_pair', label: 'Model-pair analysis', icon: GitCompareArrows, suffix: '/sampling/delta_eval' },
   { key: 'benchmark', label: 'Structure benchmark', icon: GitCompareArrows, suffix: '/experimental_benchmarks' },
   { key: 'comparative', label: 'Comparative report', icon: GitCompareArrows, suffix: '/sampling/comparative_report' },
+  { key: 'label_candidates', label: 'Label candidates', icon: ScanSearch, suffix: '/label-candidates' },
   { key: 'delta_js', label: 'Delta JS', icon: Network, suffix: '/sampling/delta_js' },
   { key: 'distance', label: 'Distance analysis', icon: Waypoints, suffix: '/sampling/distance' },
   { key: 'nearest', label: 'Nearest neighbours', icon: Waypoints, suffix: '/sampling/potts_nn_mapping' },
@@ -41,6 +42,7 @@ function activeDestination(pathname, basePath) {
   if (pathname.startsWith(`${basePath}/sampling/model_pair_hotspots`) || pathname.startsWith(`${basePath}/sampling/delta_eval`) || pathname.startsWith(`${basePath}/sampling/delta_commitment_3d`)) return 'model_pair';
   if (pathname.startsWith(`${basePath}/experimental_benchmarks`)) return 'benchmark';
   if (pathname.startsWith(`${basePath}/sampling/comparative_report`)) return 'comparative';
+  if (pathname.startsWith(`${basePath}/label-candidates`)) return 'label_candidates';
   if (pathname.startsWith(`${basePath}/sampling/delta_js`)) return 'delta_js';
   if (pathname.startsWith(`${basePath}/sampling/distance`)) return 'distance';
   if (pathname.startsWith(`${basePath}/sampling/potts_nn_mapping`)) return 'nearest';

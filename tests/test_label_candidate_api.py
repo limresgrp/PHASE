@@ -1,0 +1,90 @@
+import io
+from types import SimpleNamespace
+import os
+import zipfile
+
+import pytest
+os.environ.setdefault('PHASE_DATA_ROOT', '/tmp/phase-label-candidate-tests')
+fastapi = pytest.importorskip('fastapi')
+pytest.importorskip('httpx')
+from fastapi.testclient import TestClient
+from backend.api.v1.routes import label_candidates as routes
+from backend import label_candidate_tasks as tasks
+from phase.workflows.label_candidates import build
+from tests.test_label_candidate_workflow import dataset
+
+BASE = '/projects/p/systems/s/label-candidates'
+
+
+@pytest.fixture
+def api(dataset, monkeypatch):
+    store, config, root = dataset
+    monkeypatch.setattr(routes, 'project_store', store)
+    app = fastapi.FastAPI(); app.include_router(routes.router)
+    queued = []
+    class Queue:
+        def enqueue(self, function, **kwargs):
+            queued.append((function, kwargs)); return SimpleNamespace(id=kwargs['job_id'])
+    app.dependency_overrides[routes.get_queue] = lambda: Queue()
+    with TestClient(app) as client:
+        yield client, queued, store, config, root
+
+
+def test_context_preview_and_single_worker_enqueue(api):
+    client, queued, store, config, _ = api
+    assert client.get(BASE + '/context?cluster_id=c').json()['sources']
+    body = {**config, 'cluster_id': 'c'}
+    preview = client.post(BASE + '/preview', json=body)
+    assert preview.status_code == 200, preview.text
+    assert preview.json()['n_features'] == 3
+    submitted = client.post(BASE + '/analyses', json=body)
+    assert submitted.status_code == 200, submitted.text
+    assert len(queued) == 1 and queued[0][0] == 'backend.label_candidate_tasks.run_label_candidate_job'
+    assert isinstance(queued[0][1]['args'][2]['sources'][0]['analysis_id'], str)
+    assert client.post(BASE + '/analyses', json={**body, 'state_ids': ['s0'] * 6}).status_code == 400
+    assert client.post(BASE + '/analyses', json={**body, 'permutations': 0}).status_code == 422
+
+
+def test_paged_results_details_zip_and_delete_do_not_modify_sources(api):
+    client, queued, store, config, root = api
+    meta = build(store, 'p', 's', 'c', **config)
+    endpoint = f"{BASE}/analyses/{meta['analysis_id']}"
+    summary = client.get(endpoint, params={'cluster_id': 'c'})
+    assert summary.status_code == 200 and 'terms' not in summary.json()
+    page = client.get(endpoint + '/terms', params=dict(cluster_id='c', comparison_id='comparison-0', limit=1))
+    assert page.status_code == 200 and len(page.json()['terms']) == 1
+    feature = page.json()['terms'][0]['feature_id']
+    detail = client.get(endpoint + '/term', params=dict(cluster_id='c', comparison_id='comparison-0', feature_id=feature))
+    assert detail.status_code == 200 and len(detail.json()['values']) == 6
+    download = client.get(endpoint + '/download?cluster_id=c')
+    assert download.status_code == 200 and download.headers['content-type'] == 'application/zip'
+    with zipfile.ZipFile(io.BytesIO(download.content)) as bundle:
+        assert 'candidate_report.json' in bundle.namelist()
+    assert client.delete(endpoint + '?cluster_id=c').status_code == 200
+    assert client.get(endpoint + '?cluster_id=c').status_code == 404
+    source = root / 'analyses' / config['sources'][0]['analysis_type'] / config['sources'][0]['analysis_id']
+    assert (source / 'analysis.npz').is_file()
+    assert not queued
+
+
+def test_worker_records_progress_and_failure_without_nested_queue(api, monkeypatch):
+    _, _, store, config, root = api
+    store.ensure_results_directories = lambda *args: {'jobs_dir': root / 'jobs'}
+    job = SimpleNamespace(meta={}, save_meta=lambda: None)
+    monkeypatch.setattr(tasks, 'ProjectStore', lambda: store)
+    monkeypatch.setattr(tasks, 'get_current_job', lambda: job)
+    reference = dict(project_id='p', system_id='s', cluster_id='c')
+    result = tasks.run_label_candidate_job('success', reference, config)
+    assert result['status'] == 'finished' and job.meta['progress'] == 100
+    with pytest.raises(ValueError):
+        tasks.run_label_candidate_job('failure', reference, {**config, 'state_ids': ['s0']})
+    assert job.meta['error']
+
+
+def test_cleanup_tracks_candidate_state_model_and_sample_dependencies():
+    from backend.api.v1.analysis_cleanup import _analysis_is_orphan
+    meta = dict(analysis_type='label_candidate_discovery', state_ids=['s0', 's1'], model_ids=['a', 'b'], sample_ids=['assigned'])
+    assert not _analysis_is_orphan(meta, {'assigned'}, {'a', 'b'}, {'s0', 's1'})
+    assert _analysis_is_orphan(meta, {'assigned'}, {'a', 'b'}, {'s0'})
+    assert _analysis_is_orphan(meta, {'assigned'}, {'a'}, {'s0', 's1'})
+    assert _analysis_is_orphan(meta, set(), {'a', 'b'}, {'s0', 's1'})

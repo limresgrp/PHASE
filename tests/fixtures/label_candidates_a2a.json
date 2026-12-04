@@ -1,0 +1,18 @@
+{
+  "source_analysis": "7fbabfb3-8704-496d-95b7-997d443795ac",
+  "axis": {
+    "axis": 0,
+    "model_a_id": "4f6bc394-9b7e-452a-a8a3-6c0e0024ec0a",
+    "model_b_id": "935e4f07-c51f-4e92-89ae-d97add5e69d9",
+    "name": "ai_prod_INzma (INzma) (combined) \u2212 ai_prod_Theo (Theo) (combined)"
+  },
+  "support_hash": "4cd539ebcd076d16e31e3b8413e04bb57eaad0ee075822e1688ac2a3362f3124",
+  "source_npz_sha256": "75f77d02b7ec09496cf10a36291feb713b4061755ff540912ef531ba84d84bb6",
+  "n_states": 10,
+  "n_nodes": 259,
+  "n_edges": 842,
+  "permutations": 210,
+  "n_target": 6,
+  "n_reference": 4,
+  "disclaimer": "User-specification labels; numerical regression, not validation of pharmacological annotations."
+}

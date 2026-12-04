@@ -27,3 +27,21 @@ test('new report submits one job, shows progress, and links the existing selecti
   await waitFor(() => expect(client.requestJSON).toHaveBeenCalledWith(expect.stringMatching(/comparative-reports\/analyses$/), expect.objectContaining({ method: 'POST', body: expect.objectContaining({ state_ids: ['s0', 's1'], selection_ids: ['r'] }) })));
   expect(await screen.findByText(/Computing missing scores.*30%/)).toBeInTheDocument();
 });
+
+test('mutations are included by default and can be filtered out and restored without running an analysis', async () => {
+  jest.clearAllMocks();
+  projects.fetchSystem.mockResolvedValue({ metastable_clusters: [{ cluster_id: 'c', path: 'cluster.npz', name: 'Cluster' }] });
+  projects.fetchClusterAnalyses.mockResolvedValue({ analyses: [{ analysis_id: 'report', name: 'Saved report' }] });
+  client.requestJSON.mockImplementation((url) => Promise.resolve(url.includes('/context?') ? choices : { metadata: { analysis_id: 'report', name: 'Loaded result' } }));
+  render(<MemoryRouter initialEntries={['/projects/p/systems/s/sampling/comparative_report?cluster_id=c']} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><Routes><Route path="/projects/:projectId/systems/:systemId/sampling/comparative_report" element={<ComparativeReportPage />} /></Routes></MemoryRouter>);
+  await screen.findByText('Loaded result');
+  const policy = screen.getByLabelText('Sequence mismatch policy');
+  expect(policy).toHaveValue('include');
+  expect(client.requestJSON).toHaveBeenCalledWith(expect.stringContaining('/analyses/report?cluster_id=c&mutation_policy=include'));
+  fireEvent.change(policy, { target: { value: 'exclude' } });
+  await waitFor(() => expect(client.requestJSON).toHaveBeenCalledWith(expect.stringContaining('mutation_policy=exclude')));
+  client.requestJSON.mockClear();
+  fireEvent.change(policy, { target: { value: 'include' } });
+  await waitFor(() => expect(client.requestJSON).toHaveBeenCalledWith(expect.stringContaining('mutation_policy=include')));
+  expect(client.requestJSON.mock.calls.every(([, options]) => options?.method !== 'POST')).toBe(true);
+});

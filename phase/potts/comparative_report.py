@@ -20,6 +20,7 @@ from phase.common.residue_selections import selected_residue_indices_from_setup
 from phase.potts.hotspots import contrast_models, is_full_model
 from phase.potts.masking import observed_labels
 from phase.services.project_store import _write_json
+from phase.potts.comparative_interpretation import contribution_stats, identity_snapshot
 
 ANALYSIS_TYPE = 'comparative_structural_report'
 SCHEMA_VERSION = 1
@@ -31,28 +32,39 @@ def report_directory(store, project_id, system_id, cluster_id, analysis_id):
     return cluster_directory(store, project_id, system_id, cluster_id) / 'analyses' / ANALYSIS_TYPE / str(uuid.UUID(analysis_id))
 
 
-def report_drilldown(directory, state_a_id, state_b_id, selection_id):
+def report_drilldown(directory, state_a_id, state_b_id, selection_id, *, interpretation=None):
     """Read persisted terms and frozen scoring masks, never infer pair-specific support."""
     directory = Path(directory)
-    with np.load(directory / 'analysis.npz', allow_pickle=False) as data:
+    with np.load(directory / 'analysis.npz', allow_pickle=False) as archive:
+        data = interpretation[1] if interpretation else archive
         states = data['state_ids'].tolist()
         selections = data['selection_ids'].tolist()
         if state_a_id not in states or state_b_id not in states or state_a_id == state_b_id:
             raise ValueError('Choose two distinct states included in this report.')
-        if selection_id not in selections:
+        if selection_id != '_global' and selection_id not in selections:
             raise ValueError('Choose a selection included in this report.')
         a, b = states.index(state_a_id), states.index(state_b_id)
         terms = data['term_contributions'][[a, b]]
         keys, edges = data['residue_keys'].tolist(), data['edges'].tolist()
         common = data['common_support'].astype(bool)
-        selected = data['selection_term_masks'][selections.index(selection_id)].astype(bool)
+        selected = (np.ones(terms.shape[1], bool) if selection_id == '_global' else
+                    data['selection_term_masks'][selections.index(selection_id)].astype(bool))
         mode = str(data['support_mode']) if 'support_mode' in data else 'common_support'
         scoring = data['scoring_support'][[a, b]] if 'scoring_support' in data else np.broadcast_to(common, terms.shape)
         masks = scoring & selected
         totals = aggregate_supported(terms, masks)
         node_totals = aggregate_supported(terms[:, :len(keys)], masks[:, :len(keys)])
         edge_totals = aggregate_supported(terms[:, len(keys):], masks[:, len(keys):])
+    identities = interpretation[2] if interpretation else {}
+    source_identities = {r['key']: r for r in identities.get(state_a_id, [])}
+    destination_identities = {r['key']: r for r in identities.get(state_b_id, [])}
+    mutated_keys = set(interpretation[0].get('identity_qc', {}).get('mutated_keys', [])) if interpretation else set()
+    def identity(key):
+        return {'first': source_identities.get(key), 'second': destination_identities.get(key)}
     def label(key):
+        name = (source_identities.get(key) or destination_identities.get(key) or {}).get('reference_name')
+        if name:
+            return f'{name}_{key.split("_")[1]}'
         parts = key.split('_')
         return f'{parts[2]}_{parts[1]}' if len(parts) == 3 and parts[0] == 'res' else key
     nodes, interactions = [], []
@@ -65,13 +77,17 @@ def report_drilldown(directory, state_a_id, state_b_id, selection_id):
                    common_support=bool(common[index]), included=supported, source_observed=bool(np.isfinite(source)),
                    destination_observed=bool(np.isfinite(destination)))
         if index < len(keys):
-            nodes.append({**row, 'key': keys[index], 'label': label(keys[index])})
+            nodes.append({**row, 'key': keys[index], 'label': label(keys[index]), 'identity': identity(keys[index])})
         else:
             r, s = edges[index - len(keys)]
             interactions.append({**row, 'keys': [keys[r], keys[s]],
-                                 'label': f'{label(keys[r])} - {label(keys[s])}'})
+                                 'label': f'{label(keys[r])} - {label(keys[s])}',
+                                 'identities': [identity(keys[r]), identity(keys[s])]})
     def difference(values):
         return float(values[1] - values[0]) if np.isfinite(values).all() else None
+    for row in nodes + interactions:
+        affected = any(key in mutated_keys for key in row.get('keys', [row.get('key')]))
+        row['sequence_excluded'] = bool(affected and interpretation and interpretation[0]['mutation_policy'] == 'exclude')
     paired = masks.all(axis=0)
     # Raw partial totals can change due to observations present on only one side.
     # Account for those explicitly, without fabricating a local observed zero.
@@ -84,22 +100,24 @@ def report_drilldown(directory, state_a_id, state_b_id, selection_id):
         paired_delta=float((terms[1, paired] - terms[0, paired]).sum()) if paired.any() else None,
         source_only_total=source_only, destination_only_total=destination_only,
         unmatched_delta=destination_only - source_only,
-        support_mode=mode, difference_definition='destination - source', caveat=CAVEAT))
+        mutation_policy=interpretation[0].get('mutation_policy') if interpretation else 'include',
+        support_mode=mode, difference_definition='destination - source', caveat=CAVEAT,
+        balance=contribution_stats(terms[1, paired] - terms[0, paired])))
 
 
-def export_report(directory, destination, *, state_a_id=None, state_b_id=None, selection_id=None):
+def export_report(directory, destination, *, state_a_id=None, state_b_id=None, selection_id=None, interpretation=None):
     """ZIP the stable report and optionally a focused pair/region decomposition."""
     directory = Path(directory)
     focus = (state_a_id, state_b_id, selection_id)
     if any(v is not None for v in focus) and not all(v is not None for v in focus):
         raise ValueError('Provide both states and a selection for a focused export.')
-    detail = report_drilldown(directory, *focus) if all(v is not None for v in focus) else None
+    detail = report_drilldown(directory, *focus, interpretation=interpretation) if all(v is not None for v in focus) else None
     # Explicit allowlist: never include unrelated files, host paths or symlink targets.
     names = ['analysis.npz', 'analysis_metadata.json', 'report_summary.json',
              'selected_states.json', 'selected_selections.json', 'global_scores.csv',
              'pairwise_global_differences.csv', 'selection_scores.csv',
              'pairwise_selection_differences.csv', 'selection_contributions.csv',
-             'coverage.csv', 'selection_overlap.csv']
+             'coverage.csv', 'selection_overlap.csv', 'residue_identities.json']
     if not (directory / 'report_summary.json').is_file():
         raise FileNotFoundError('Report not found.')
     with zipfile.ZipFile(destination, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
@@ -113,15 +131,29 @@ def export_report(directory, destination, *, state_a_id=None, state_b_id=None, s
                                ('edge_contributions.csv', detail['interactions'])]:
                 output = io.StringIO()
                 fields = ['index', 'label', 'source', 'destination', 'delta',
-                          'common_support', 'included', 'source_observed', 'destination_observed']
+                          'common_support', 'included', 'source_observed', 'destination_observed',
+                          'sequence_excluded', 'identity', 'identities']
                 writer = csv.DictWriter(output, fieldnames=fields, extrasaction='ignore')
-                writer.writeheader(); writer.writerows(rows)
+                writer.writeheader()
+                for row in rows:
+                    writer.writerow({**row, **{k: json.dumps(row[k]) for k in ('identity', 'identities') if k in row}})
                 archive.writestr(name, output.getvalue())
+        if interpretation:
+            archive.writestr('display_projection.json', json.dumps(interpretation[0], indent=2))
+            archive.writestr('display_residue_identities.json', json.dumps(interpretation[2], indent=2))
+            projected = io.BytesIO()
+            np.savez_compressed(projected, **interpretation[1])
+            archive.writestr('display_projection.npz', projected.getvalue())
         archive.writestr('README.txt', CAVEAT + '\nScores: E(A) - E(B). Changes: destination - source.\n'
             'Positive changes point toward model B; negative toward A. Missing terms are not zero.\n'
             'Common support, when selected, is fixed across all report states. Raw support is per-state observed terms.\n'
             'Raw unmatched coverage contributions are reported separately, never as observed local zeros.\n'
             'Overlapping selections are not additive. Focused CSVs, if present, identify their pair and region in focused_decomposition.json.\n')
+        if interpretation:
+            archive.writestr('DISPLAY_PROJECTION_README.txt',
+                'Root report_summary.json / analysis.npz / CSVs are the original stored analysis.\n'
+                'display_projection.json / .npz describe the current display and its mutation policy.\n'
+                'Focused exports use that display policy. Identity annotations are in display_residue_identities.json.\n')
     return Path(destination)
 
 
@@ -457,6 +489,9 @@ def build_comparative_report(project_id, system_id, cluster_id, *, store, state_
                 'edge_policy': report['edge_policy'],
                 'selection_ids': selection_ids, 'parameters': {'support_mode': support_mode, 'term_mode': report['term_mode'], 'include_edges': report['term_mode'] != 'nodes', 'declared_partition': declared_partition}}
     report['metadata'] = metadata
+    identities = identity_snapshot(store, project_id, system_id, states, keys)
+    metadata['residue_identity_schema_version'] = 1
+    metadata['residue_identity_sha256'] = _digest(identities)
     destination = directory / 'analyses' / ANALYSIS_TYPE / identifier
     destination.parent.mkdir(parents=True, exist_ok=True)
     progress('Writing report, tables and deterministic explanations', len(states) + 2)
@@ -466,6 +501,7 @@ def build_comparative_report(project_id, system_id, cluster_id, *, store, state_
         _write_json(staging / 'report_summary.json', report)
         _write_json(staging / 'selected_states.json', states)
         _write_json(staging / 'selected_selections.json', selections)
+        _write_json(staging / 'residue_identities.json', identities)
         np.savez_compressed(staging / 'analysis.npz', **arrays)
         def table(name, rows):
             with (staging / name).open('w', newline='') as f:

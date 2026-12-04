@@ -47,6 +47,31 @@ export async function requestBlob(path) {
   return response.blob();
 }
 
+export async function downloadArchive(path, filename = 'report.zip') {
+  // CRA's development proxy sends navigations accepting text/html to the SPA.
+  // Fetch explicitly as an archive so the same forwarded origin reaches the API.
+  const response = await fetch(`${API_BASE}${path}`, { headers: { Accept: 'application/zip' } });
+  if (!response.ok) throw new Error(await parseError(response));
+  const type = (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+  if (!['application/zip', 'application/x-zip-compressed', 'application/octet-stream'].includes(type)) {
+    throw new Error('The download did not return a ZIP archive. The API may be serving the frontend page; check the backend/proxy and retry.');
+  }
+  const blob = await response.blob();
+  if (!blob.size) throw new Error('The downloaded archive is empty. Please retry.');
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  try {
+    link.click();
+  } finally {
+    link.remove();
+    // Keep the URL alive until the browser has started consuming the download.
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+}
+
 export async function requestBlobWithBody(path, { method = 'POST', body, headers = {} } = {}) {
   const options = {
     method,

@@ -12,9 +12,10 @@ import MolstarTrajectoryViewer from './MolstarTrajectoryViewer';
 import { requestJSON } from '../../api/client';
 
 import { hotspotColor } from '../../utils/hotspotMetrics';
+const NO_MARKERS = [];
 
 export default function HotspotStructure({ projectId, systemId, clusterId, system, data, nodes, edges, signed, maximum, focusKey,
-  title = 'Discriminative hotspot network', legend, formatRow }) {
+  title = 'Discriminative hotspot network', legend, formatRow, markers = NO_MARKERS }) {
   const viewer = useRef(null);
   const queue = useRef(Promise.resolve());
   const loaded = useRef('');
@@ -99,6 +100,14 @@ export default function HotspotStructure({ projectId, systemId, clusterId, syste
         if (atom && atom.key !== data.residue_keys[row.index]) throw new Error('Structure mapping differs from this analysis.');
         if (atom) hover.current.set(JSON.stringify([atom.chain || '', atom.resid, atom.insertion_code || '']), row);
       }
+      const markerColors = new Map();
+      for (const row of markers) {
+        const atom = mapping.current[row.index];
+        if (atom && atom.key !== data.residue_keys[row.index]) throw new Error('Marker mapping differs from this analysis.');
+        residues.set(row.index, 0);
+        markerColors.set(row.index, row.markerColor);
+        if (atom) hover.current.set(JSON.stringify([atom.chain || '', atom.resid, atom.insertion_code || '']), row);
+      }
       const mesh = MeshBuilder.createState();
       const labels = [];
       const colors = [];
@@ -122,7 +131,7 @@ export default function HotspotStructure({ projectId, systemId, clusterId, syste
           MS.core.rel.eq([MS.struct.atomProperty.macromolecular.pdbx_PDB_ins_code(), atom.insertion_code || '']),
         ]), 'chain-test': MS.core.rel.eq([MS.struct.atomProperty.macromolecular.auth_asym_id(), atom.chain || '']) };
         const expression = MS.struct.generator.atomGroups(tests);
-        await setStructureOverpaint(plugin, components, hotspotColor(value, maximum, signed), (s) =>
+        await setStructureOverpaint(plugin, components, markerColors.get(i) ?? hotspotColor(value, maximum, signed), (s) =>
           StructureSelection.toLociWithSourceUnits(Script.getStructureSelection(expression, s)));
       }
       if (labels.length && !cancelled) {
@@ -149,7 +158,7 @@ export default function HotspotStructure({ projectId, systemId, clusterId, syste
       }
     }).catch((err) => { if (!cancelled) { setError(err.message); setMessage(''); } });
     return () => { cancelled = true; };
-  }, [ready, selected, projectId, systemId, clusterId, data, nodes, edges, signed, maximum, focusKey, formatRow]);
+  }, [ready, selected, projectId, systemId, clusterId, data, nodes, edges, signed, maximum, focusKey, formatRow, markers]);
 
   useEffect(() => () => { overlay.current?.destroy(); overlay.current = null; }, []);
 

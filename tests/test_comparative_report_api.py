@@ -134,3 +134,32 @@ def test_preview_marks_missing_assignments_as_upper_bound_without_assigning(clie
     assert response.json()['exact'] is False
     assert 'upper bound' in response.json()['message']
     assert not queued
+
+
+def test_interpretation_projection_global_drilldown_and_mutation_policy(client):
+    import json
+    from tests.test_comparative_report import build
+    http, queued, store = client
+    meta = build(store)
+    root = store.root / 'analyses' / meta['analysis_type'] / meta['analysis_id']
+    identities = {sid: [dict(key='res_2_SER', reference_name='SER', actual_name='ALA' if sid == 's2' else 'SER',
+                            target_identity='A:2', mutated=sid == 's2')] for sid in ['s0', 's1', 's2']}
+    (root / 'residue_identities.json').write_text(json.dumps(identities))
+    from phase.potts.comparative_report import _digest
+    summary = json.loads((root / 'report_summary.json').read_text())
+    summary['metadata']['residue_identity_sha256'] = _digest(identities)
+    (root / 'report_summary.json').write_text(json.dumps(summary))
+    endpoint = f"{BASE}/analyses/{meta['analysis_id']}"
+    result = http.get(endpoint, params=dict(cluster_id='c', mutation_policy='exclude'))
+    assert result.status_code == 200, result.text
+    report = result.json()
+    assert report['identity_qc']['mutated_keys'] == ['res_2_SER']
+    assert report['pairs'][0]['balance']['total']['supported'] >= 0
+    assert report['local_similarity']['term_count'] == report['common_nodes'] + report['common_edges']
+    detail = http.get(endpoint + '/drilldown', params=dict(cluster_id='c', state_a_id='s0', state_b_id='s1', selection_id='_global', mutation_policy='exclude'))
+    assert detail.status_code == 200, detail.text
+    node = detail.json()['nodes'][0]
+    assert node['sequence_excluded'] and node['delta'] is None
+    assert node['identity']['first']['actual_name'] == 'SER'
+    assert http.get(endpoint, params=dict(cluster_id='c', mutation_policy='bad')).status_code == 422
+    assert not queued

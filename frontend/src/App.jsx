@@ -1,6 +1,7 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import AppLayout from './components/layout/AppLayout';
 import ComparativeReportPage from './pages/ComparativeReportPage';
+import LabelCandidatePage from './pages/LabelCandidatePage';
 import ProjectsPage from './pages/ProjectsPage';
 import SystemDetailPage from './pages/SystemDetailPage';
 import ResultsPage from './pages/ResultsPage';
@@ -61,6 +62,7 @@ export default function App() {
           />
           <Route path="/projects/:projectId/systems/:systemId/experimental_benchmarks" element={<ExperimentalBenchmarkPage />} />
           <Route path="/projects/:projectId/systems/:systemId/sampling/comparative_report" element={<ComparativeReportPage />} />
+          <Route path="/projects/:projectId/systems/:systemId/label-candidates" element={<LabelCandidatePage />} />
           <Route path="/projects/:projectId/systems/:systemId/experimental_benchmarks/:analysisId" element={<ExperimentalBenchmarkPage />} />
           <Route path="/projects/:projectId/systems/:systemId/sampling/model_pair_hotspots" element={<ModelPairHotspotsPage />} />
           <Route

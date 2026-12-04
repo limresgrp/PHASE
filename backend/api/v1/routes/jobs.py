@@ -68,4 +68,15 @@ async def get_job_status(job_id: str, request: Request):
     if status in {"finished", "failed"}:
         response["result"] = job.result
 
+    if status in {"failed", "stopped", "canceled"}:
+        # Import/startup failures happen before the task can populate job.meta.
+        result = response.get("result")
+        error = (job.meta or {}).get("error")
+        if not error and isinstance(result, dict):
+            error = result.get("error")
+        if not error:
+            lines = (job.exc_info or "").strip().splitlines()
+            error = lines[-1].strip() if lines else f"Job {status}; check the worker logs for details."
+        response["error"] = error
+
     return response

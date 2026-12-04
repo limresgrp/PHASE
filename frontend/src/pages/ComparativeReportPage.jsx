@@ -12,6 +12,8 @@ const TYPE = 'comparative_structural_report';
 export default function ComparativeReportPage() {
   const { projectId, systemId } = useParams();
   const [query, setQuery] = useSearchParams();
+  const [mutationPolicy, setMutationPolicy] = useState('include');
+  const [loadingResult, setLoadingResult] = useState(false);
   const [system, setSystem] = useState(null), [clusterId, setClusterId] = useState(query.get('cluster_id') || '');
   const [context, setContext] = useState(null), [analyses, setAnalyses] = useState([]), [selected, setSelected] = useState('');
   const [result, setResult] = useState(null), [error, setError] = useState(''), [job, setJob] = useState(null), [status, setStatus] = useState(null);
@@ -27,11 +29,12 @@ export default function ComparativeReportPage() {
     return () => { active = false; };
   }, [api, projectId, systemId, clusterId, revision]);
   useEffect(() => {
-    setResult(null); if (!selected || !clusterId) return undefined;
-    let active = true;
-    requestJSON(`${api}/analyses/${selected}?cluster_id=${encodeURIComponent(clusterId)}`).then((r) => { if (active) setResult(r); }).catch((e) => { if (active) setError(e.message); });
+    setResult((current) => current?.metadata?.analysis_id === selected ? current : null);
+    if (!selected || !clusterId) { setLoadingResult(false); return undefined; }
+    let active = true; setLoadingResult(true); setError('');
+    requestJSON(`${api}/analyses/${selected}?cluster_id=${encodeURIComponent(clusterId)}&mutation_policy=${mutationPolicy}`).then((r) => { if (active) setResult(r); }).catch((e) => { if (active) setError(e.message); }).finally(() => { if (active) setLoadingResult(false); });
     return () => { active = false; };
-  }, [api, selected, clusterId]);
+  }, [api, selected, clusterId, mutationPolicy]);
   useEffect(() => {
     if (!job) return undefined;
     let active = true, timer;
@@ -48,7 +51,7 @@ export default function ComparativeReportPage() {
     <div className="flex gap-3 text-sm"><Link to={`${base}/sampling/delta_eval?cluster_id=${clusterId}`}>Model-pair analyses</Link><Link to={`${base}/residue_selections?cluster_id=${clusterId}`}>Create or combine residue selections</Link></div>
     {error && <p role="alert" className="rounded border border-red-500 p-3 text-red-500">{error}</p>}
     {job && <section role="status" className="rounded border border-gray-600 p-3"><p>{status?.meta?.status || 'Report queued'} · {status?.meta?.progress || 0}%</p><progress className="w-full" max="100" value={status?.meta?.progress || 0} /></section>}
-    <div className="grid items-start gap-4 lg:grid-cols-[260px_minmax(0,1fr)]"><aside className="space-y-3 rounded border border-gray-600 p-3"><label>Cluster<select className="mt-1 w-full rounded border border-gray-600 bg-gray-900 p-2" value={clusterId} onChange={(e) => { setClusterId(e.target.value); setSelected(''); setQuery({ cluster_id: e.target.value }); }}><option value="">Choose cluster</option>{(system?.metastable_clusters || []).filter((c) => c.path).map((c) => <option key={c.cluster_id} value={c.cluster_id}>{c.name || c.cluster_id}</option>)}</select></label><h2 className="font-semibold">Existing reports</h2>{analyses.map((a) => <button key={a.analysis_id} className={`w-full break-words rounded border p-2 text-left text-sm ${selected === a.analysis_id ? 'border-blue-500' : 'border-gray-600'}`} onClick={() => setSelected(a.analysis_id)}>{a.name}<small className="block">{a.state_ids?.length} states · {a.selection_ids?.length} regions</small></button>)}</aside><main className="min-w-0">{result ? <ComparativeReportResults key={selected} report={result} endpoint={`${api}/analyses/${selected}`} projectId={projectId} systemId={systemId} clusterId={clusterId} system={system} /> : <p>Select an existing report or create one. No new Potts fitting is required.</p>}</main></div>
+    <div className="grid items-start gap-4 lg:grid-cols-[260px_minmax(0,1fr)]"><aside className="space-y-3 rounded border border-gray-600 p-3"><label>Cluster<select className="mt-1 w-full rounded border border-gray-600 bg-gray-900 p-2" value={clusterId} onChange={(e) => { setClusterId(e.target.value); setSelected(''); setQuery({ cluster_id: e.target.value }); }}><option value="">Choose cluster</option>{(system?.metastable_clusters || []).filter((c) => c.path).map((c) => <option key={c.cluster_id} value={c.cluster_id}>{c.name || c.cluster_id}</option>)}</select></label><label className="block">Sequence mismatches<select aria-label="Sequence mismatch policy" className="mt-1 w-full rounded border border-gray-600 p-2" value={mutationPolicy} onChange={(e) => setMutationPolicy(e.target.value)}><option value="include">Original scores + mutation warnings</option><option value="exclude">Exclude mismatches + incident edges</option></select></label><p className="text-xs">Exclusion is a read-only projection across every report structure; stored results stay unchanged. Unknown identities are not assumed to match.</p><h2 className="font-semibold">Existing reports</h2>{analyses.map((a) => <button key={a.analysis_id} className={`w-full break-words rounded border p-2 text-left text-sm ${selected === a.analysis_id ? 'border-blue-500' : 'border-gray-600'}`} onClick={() => setSelected(a.analysis_id)}>{a.name}<small className="block">{a.state_ids?.length} states · {a.selection_ids?.length} regions</small></button>)}</aside><main className="min-w-0" aria-busy={loadingResult}>{loadingResult && <p role="status">Updating report display and fixed scoring support...</p>}{result ? <ComparativeReportResults key={selected} report={result} endpoint={`${api}/analyses/${selected}`} projectId={projectId} systemId={systemId} clusterId={clusterId} system={system} /> : <p>Select an existing report or create one. No new Potts fitting is required.</p>}</main></div>
     {modal && context && <ComparativeReportSetup previewEndpoint={`${api}/support-preview`} clusterId={clusterId} context={context} busy={busy} onClose={() => setModal(false)} onSubmit={submit} />}
     <HelpDrawer open={help} onClose={() => setHelp(false)} title="Comparative Structural Report" docPath="/docs/comparative_structural_report.md" />
   </div>;
