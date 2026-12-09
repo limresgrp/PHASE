@@ -21,6 +21,8 @@ export default function SystemDetailMacroPanel({
   handleAddState,
   addingState,
   referenceBased = false,
+  labelCatalog = [],
+  handleSaveLabels,
 }) {
   const [expanded, setExpanded] = useState(false);
   const previewNames = (states || [])
@@ -88,6 +90,8 @@ export default function SystemDetailMacroPanel({
             <StateCard
               key={state.state_id}
               state={state}
+              labelCatalog={labelCatalog}
+              onSaveLabels={handleSaveLabels}
               onDownload={() => handleDownloadStructure(state.state_id, state.name)}
               onUpload={handleUploadTrajectory}
               onDeleteTrajectory={() => handleDeleteTrajectory(state.state_id)}
@@ -98,7 +102,7 @@ export default function SystemDetailMacroPanel({
             />
           ))}
         </div>
-        {!referenceBased && <AddStateForm states={states} onAdd={handleAddState} isAdding={addingState} />}
+        {!referenceBased && <AddStateForm states={states} onAdd={handleAddState} isAdding={addingState} labelCatalog={labelCatalog} />}
       </div>
         </>
       )}

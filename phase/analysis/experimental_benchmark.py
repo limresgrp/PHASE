@@ -479,10 +479,11 @@ def load_benchmark_models(store, project_id, system_id, cluster_id, residue_keys
         model_provenance.append({'model_id': identifier, 'name': entry.get('name') or identifier, 'sha256': hashlib.sha256(raw).hexdigest(), 'path': entry['path']})
     return models, model_provenance
 
-def run_experimental_benchmark(project_id, system_id, cluster_id, *, store, state_ids, contrasts,
+def run_experimental_benchmark(project_id, system_id, cluster_id, *, store, state_ids=None, contrasts,
                                scheme_id=None, label_scheme=None, state_samples=None,
                                hotspots_mode='parameter', top_k=20, block_length=50, bootstrap=200, seed=0,
-                               assign_missing=True, name=None, progress_callback=None, output_directory=None, **options):
+                               assign_missing=True, name=None, progress_callback=None, output_directory=None,
+                               state_label_pair=None, state_label_snapshot=None, overlap_policy='error', **options):
     contrasts = deepcopy(contrasts)
     if hotspots_mode not in ('parameter', 'ensemble') or top_k < 1 or seed < 0 or block_length < 1 or bootstrap < 0 or (0 < bootstrap < 50):
         raise ValueError('Invalid hotspot mode, top-k, seed, block length or bootstrap count (0 or >=50).')
@@ -494,6 +495,16 @@ def run_experimental_benchmark(project_id, system_id, cluster_id, *, store, stat
         raise ValueError(f"Unknown benchmark options: {sorted(unknown)}")
     options = {**defaults, **options}
     system = store.get_system(project_id, system_id)
+    if state_label_pair:
+        from phase.services.state_labels import resolve_pair
+        snapshot = state_label_snapshot or resolve_pair(system, state_label_pair, overlap_policy)
+        if state_ids and set(state_ids) != set(snapshot['state_ids']):
+            raise ValueError('Include all states with either label; partial membership is not allowed.')
+        state_ids = snapshot['state_ids']; scheme_id = None; label_scheme = snapshot
+        nonstatic = [system.states[sid].name for sid in state_ids if system.states[sid].n_frames > 1]
+        if nonstatic:
+            raise ValueError('Benchmark requires single-frame structures; matching trajectory states: ' + ', '.join(nonstatic))
+    state_ids = state_ids or []
     if len(state_ids) < 2 or len(set(state_ids)) != len(state_ids) or not set(state_ids) <= set(system.states):
         raise ValueError('Select at least two distinct existing static states.')
     if bool(scheme_id) == bool(label_scheme):
@@ -508,6 +519,8 @@ def run_experimental_benchmark(project_id, system_id, cluster_id, *, store, stat
         if label_scheme.get('scheme_id'):
             scheme['labels'] = dict(label_scheme['labels'])
         scheme.update({k: label_scheme[k] for k in ('scheme_id', 'revision', 'updated_at') if k in label_scheme})
+        if label_scheme.get('source') == 'state_labels':
+            scheme.update({k: label_scheme[k] for k in ['state_labels', 'state_ids', 'excluded_overlap_ids', 'overlap_policy', 'source']})
     # Deleted annotations on unselected states do not invalidate a historical scheme.
     if any(scheme['labels'].get(s) not in scheme['categories'] for s in state_ids if s in scheme['labels']):
         raise ValueError('Invalid label assignment in scheme.')
@@ -702,10 +715,11 @@ def benchmark_context(store, project, system_id, cluster):
     store.get_cluster_entry(project, system_id, cluster)
     samples = store.list_samples(project, system_id, cluster)
     models = [m for m in store.list_potts_models(project, system_id, cluster) if is_full_model(m)]
-    return {'states': [{'state_id': sid, 'name': state.name, 'n_frames': state.n_frames,
+    return {'states': [{'state_id': sid, 'name': state.name, 'n_frames': state.n_frames, 'labels': getattr(state, 'labels', []),
                         'descriptor_ready': bool(state.descriptor_file),
                         'assigned_samples': [{'sample_id': s['sample_id'], 'name': s.get('name') or s['sample_id']} for s in samples if s.get('type') == 'md_eval' and s.get('state_id') == sid]}
                        for sid, state in sorted(system.states.items(), key=lambda item: item[1].name.casefold())],
             'models': [{'model_id': m['model_id'], 'name': m.get('name') or m['model_id'], 'suggested_references': suggested_references(m, samples)} for m in models],
             'md_samples': [{'sample_id': s['sample_id'], 'name': s.get('name') or s['sample_id']} for s in samples if s.get('type') == 'md_eval'],
+            'label_catalog': getattr(system, 'label_catalog', []),
             'label_schemes': list_schemes(store, project, system_id)}

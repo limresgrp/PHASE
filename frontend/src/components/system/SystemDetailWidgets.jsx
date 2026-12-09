@@ -3,6 +3,7 @@ import { Download, Info, Trash2 } from 'lucide-react';
 import { resultArtifactUrl } from '../../api/jobs';
 import { getArtifactDisplayName } from './systemDetailUtils';
 import IconButton from '../common/IconButton';
+import { StateLabelInput } from './StateLabelsEditor';
 
 export function InfoTooltip({ text, ariaLabel, onClick }) {
   return (
@@ -171,7 +172,8 @@ export function StatePairSelector({ options, value, onChange }) {
   );
 }
 
-export function AddStateForm({ states, onAdd, isAdding }) {
+export function AddStateForm({ states, onAdd, isAdding, labelCatalog = [] }) {
+  const [labels, setLabels] = useState([]);
   const [name, setName] = useState('');
   const [file, setFile] = useState(null);
   const [copyFrom, setCopyFrom] = useState('');
@@ -180,7 +182,8 @@ export function AddStateForm({ states, onAdd, isAdding }) {
     e.preventDefault();
     if (!name.trim()) return;
     if (!file && !copyFrom) return;
-    await onAdd({ name: name.trim(), file, copyFrom, residShift });
+    await onAdd({ name: name.trim(), file, copyFrom, residShift, labels });
+    setLabels([]);
     setName('');
     setFile(null);
     setCopyFrom('');
@@ -189,6 +192,7 @@ export function AddStateForm({ states, onAdd, isAdding }) {
   return (
     <form onSubmit={handleSubmit} className="bg-gray-900 border border-gray-700 rounded-lg p-4 space-y-3">
       <h3 className="text-md font-semibold text-white">Add State</h3>
+      <StateLabelInput value={labels} onChange={setLabels} catalog={labelCatalog} />
       <div>
         <label className="block text-xs text-gray-400 mb-1">Name</label>
         <input

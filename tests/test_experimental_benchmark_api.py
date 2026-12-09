@@ -137,3 +137,21 @@ def test_arbitrary_annotation_identifiers_do_not_become_scientific_state_depende
     metadata = {'analysis_type': 'experimental_structure_benchmark', 'state_ids': ['kept'],
                 'label_scheme_snapshot': {'labels': {'state_ids': 'arbitrary annotation', 'removed-unselected-state': 'label'}}}
     assert not _analysis_is_orphan(metadata, set(), set(), {'kept'})
+
+
+def test_state_tags_select_all_members_and_freeze_submission(client):
+    http, queued, store = client
+    for i, state in enumerate(store.states.values()):
+        state.labels = ['A' if i % 2 == 0 else 'B', 'ligand']
+    body = request(); body.pop('label_scheme'); body.pop('state_ids')
+    body['state_label_pair'] = ['A', 'B']
+    response = http.post(BASE + '/analyses', json=body)
+    assert response.status_code == 200, response.text
+    params = queued[0][1]['args'][2]
+    assert set(params['state_ids']) == set(store.states)
+    assert params['state_label_snapshot']['state_labels']['s0'] == ['A', 'ligand']
+    store.states['s0'].labels = ['B']
+    assert params['state_label_snapshot']['labels']['s0'] == 'A'
+    store.states['s0'].n_frames = 2
+    response = http.post(BASE + '/analyses', json=body)
+    assert response.status_code == 400 and 'multi-frame' in response.text

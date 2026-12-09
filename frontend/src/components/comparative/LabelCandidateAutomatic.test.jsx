@@ -29,11 +29,42 @@ test('automatically selects across axes and highlights unsigned strength, withou
 test('no supported discoveries are invented; exploration must be explicitly enabled', async () => {
   requestJSON.mockImplementation((url) => Promise.resolve(url.includes('exploratory=true') ? { ...result, supported_count: 0, terms: [{ ...term, qualified: false, status: 'strong but not fully supported' }] } : { ...result, supported_count: 0, terms: [], total: 0 }));
   render(<LabelCandidateAutomatic {...props} />);
-  expect(await screen.findByText(/No candidates meet all criteria/)).toBeInTheDocument();
+  expect(await screen.findByText(/none pass all evidence checks/)).toBeInTheDocument();
   expect(screen.queryByText('THR2')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('checkbox', { name: /Include strong exploratory candidates/ }));
   expect(await screen.findByText('strong but not fully supported')).toBeInTheDocument();
   expect(screen.getByText(/Exploratory overlay enabled/)).toBeInTheDocument();
+});
+
+test('diagnoses the failed check and opens strong exploratory terms directly in 3D', async () => {
+  const diagnostics = { failures: { consensus_q: 18, stability: 0, loo: 0 }, best_consensus_q: 1, best_unadjusted_p: .0042, strong_node_count: 5, strong_edge_count: 13, strong_residue_count: 18, supported_residue_count: 0 };
+  requestJSON.mockImplementation((url) => Promise.resolve({ ...result, diagnostics, supported_count: 0, strong_count: 18, terms: url.includes('exploratory=true') ? [{ ...term, qualified: false }] : [], total: url.includes('exploratory=true') ? 1 : 0 }));
+  render(<LabelCandidateAutomatic {...props} />);
+  expect(await screen.findByText('18 fail the consensus q check. Checks can overlap.')).toBeInTheDocument();
+  expect(screen.getByText(/5 residue terms \+ 13 pair terms touch 18 distinct residues/)).toBeInTheDocument();
+  expect(screen.getByText(/Best adjusted q among these terms: 1.00000/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Inspect 18 strong terms in 3D (exploratory)' }));
+  await waitFor(() => expect(JSON.parse(screen.getByTestId('automatic-network').textContent).nodes).toHaveLength(1));
+  expect(screen.getByText(/Exploratory overlay enabled/)).toBeInTheDocument();
+});
+
+test('automatic 3D colors relevant edge endpoints, without claiming they are independent node discoveries', async () => {
+  const edge = { ...term, term_id: 'edge:res_2--res_3', canonical_identity: 'THR2 − SER3', term_type: 'edge', keys: ['res_2', 'res_3'], residue_indices: [0, 1] };
+  requestJSON.mockResolvedValue({ ...result, terms: [edge], residue_keys: ['res_2', 'res_3'] });
+  render(<LabelCandidateAutomatic {...props} />);
+  await screen.findByText('THR2 − SER3');
+  fireEvent.click(screen.getByRole('button', { name: 'Highlight in 3D' }));
+  let drawn = JSON.parse((await screen.findByTestId('automatic-network')).textContent);
+  expect(drawn.nodes.map((r) => r.index)).toEqual([0, 1]);
+  expect(drawn.nodes.every((r) => r.projectedFromEdge === 'THR2 − SER3' && r.color === .85)).toBe(true);
+  expect(drawn.edges).toHaveLength(0);
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Show interaction lines' }));
+  drawn = JSON.parse(screen.getByTestId('automatic-network').textContent);
+  expect(drawn.edges).toHaveLength(1);
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Color residues touched by selected interactions' }));
+  drawn = JSON.parse(screen.getByTestId('automatic-network').textContent);
+  expect(drawn.nodes).toHaveLength(0);
+  expect(drawn.edges).toHaveLength(1);
 });
 
 test('thresholds trigger only a read of persisted results; single-axis runs are explicitly identified', async () => {

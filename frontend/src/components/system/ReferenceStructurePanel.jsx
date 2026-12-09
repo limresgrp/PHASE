@@ -1,3 +1,4 @@
+import { StateLabelInput } from './StateLabelsEditor';
 import { useState } from 'react';
 import { requestJSON } from '../../api/client';
 import HelpDrawer from '../common/HelpDrawer';
@@ -28,6 +29,7 @@ export default function ReferenceStructurePanel({ projectId, systemId, system, o
   const [chain, setChain] = useState('');
   const [selection, setSelection] = useState('protein');
   const [name, setName] = useState('');
+  const [labels, setLabels] = useState([]);
   const [source, setSource] = useState('reference');
   const [trajectory, setTrajectory] = useState(null);
   const [slice, setSlice] = useState('');
@@ -46,7 +48,7 @@ export default function ReferenceStructurePanel({ projectId, systemId, system, o
   const states = Object.values(system.states || {});
   const clusters = (system.metastable_clusters || []).filter((run) => run.path && !['failed', 'queued', 'running', 'started'].includes(run.status));
   const base = `/projects/${encodeURIComponent(projectId)}/systems/${encodeURIComponent(systemId)}`;
-  const open = (kind) => { setModal(kind); setPdb(null); setTrajectory(null); setSlice(''); setSource('reference'); setPreview(null); setError(''); setBatch([]); setChain(''); setSelectedIds([]); setBuild(true); setClusterIds([]); setAssignmentStateIds([]); };
+  const open = (kind) => { setModal(kind); setLabels([]); setPdb(null); setTrajectory(null); setSlice(''); setSource('reference'); setPreview(null); setError(''); setBatch([]); setChain(''); setSelectedIds([]); setBuild(true); setClusterIds([]); setAssignmentStateIds([]); };
   const selectTrajectory = (file) => {
     if (source === 'reference' && file && /\.(pdb|ent)$/i.test(file.name)) {
       setSource('upload'); setPdb(file); setTrajectory(null); setPreview(null);
@@ -104,6 +106,7 @@ export default function ReferenceStructurePanel({ projectId, systemId, system, o
         }
         if (source === 'upload' && !preview) throw new Error('Preview the alignment before creating the state.');
         body.append('name', name.trim());
+        body.append('labels', JSON.stringify(labels));
         if (source === 'reference') body.append('use_reference', 'true');
         else if (source !== 'upload') body.append('source_state_id', source);
         if (trajectory) body.append('trajectory', trajectory);
@@ -133,6 +136,7 @@ export default function ReferenceStructurePanel({ projectId, systemId, system, o
       {modal === 'map' ? <div className="overflow-auto"><table className="w-full text-left text-xs"><thead><tr>{['Key', 'Chain', 'PDB residue', 'Residue name', 'Selected'].map((label) => <th key={label}>{label}</th>)}</tr></thead><tbody>{system.reference_residue_records?.map((r) => <tr key={r.residue_key}><td>{r.residue_key}</td><td>{r.chain_id}</td><td>{r.resid}{r.insertion_code}</td><td>{r.resname}</td><td>{system.reference_residue_keys.includes(r.residue_key) ? 'Yes' : 'No'}</td></tr>)}</tbody></table></div> : <>
         {modal === 'state' && <>
           <label className="block text-xs">State name<input className={field} value={name} onChange={(e) => setName(e.target.value)} /></label>
+          <StateLabelInput value={labels} onChange={setLabels} catalog={system.label_catalog || []} />
           <label className="block text-xs">Topology<select className={field} value={source} onChange={(e) => { setSource(e.target.value); setPdb(null); setPreview(null); }}><option value="reference">Use reference structure as state</option><option value="upload">Upload another PDB (sequence alignment)</option>{states.map((state) => <option key={state.state_id} value={state.state_id}>New replica of {state.name}</option>)}</select></label>
         </>}
         {(modal === 'reference' || (modal === 'state' && source === 'upload')) && <label className="block text-xs">PDB file<input className={field} type="file" accept=".pdb,.ent" onChange={(e) => { setPdb(e.target.files?.[0]); setPreview(null); }} /></label>}

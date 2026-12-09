@@ -15,29 +15,29 @@ def interactive_config(context):
             raise ValueError('Choose valid, distinct menu numbers.')
         return [rows[i] for i in values] if multiple else rows[values[0]]
     sources = choose('Choose persisted PHASE axes (no fitting or energy recomputation):', context['sources'], True)
-    compatible = [state for state in context['states'] if all(state['state_id'] in source['state_ids'] for source in sources)]
-    if context['label_schemes']:
-        scheme = choose('Choose saved label scheme:', context['label_schemes'])
-        labelled = [state for state in compatible if state['state_id'] in scheme['labels']]
-        selected = choose('Choose labelled experimental structures:', labelled, True)
-        labels = {state['state_id']: scheme['labels'][state['state_id']] for state in selected}
-        label_config = dict(scheme_id=scheme['scheme_id'])
-    else:
-        selected = choose('Choose structures:', compatible, True)
-        labels = {state['state_id']: input(f"Label for {state['name']}: ").strip() for state in selected}
-        label_config = dict(labels=labels)
-    mode = input('Comparisons (single/one_vs_rest/pairwise) [single]: ').strip() or 'single'
-    target = reference = None
-    if mode == 'single':
-        categories = [dict(name=label) for label in sorted(set(labels.values()))]
-        target = choose('Target label (positive = higher contribution):', categories)['name']
-        reference = choose('Reference:', [dict(name='All other labels', value=None)] + [dict(name=c['name'], value=c['name']) for c in categories if c['name'] != target])['value']
+    from types import SimpleNamespace
+    from phase.services.state_labels import resolve_pair
+    catalog = [dict(name=label) for label in context.get('label_catalog', [])]
+    if len(catalog) < 2:
+        raise ValueError('Add labels on System > States first (at least two different labels).')
+    pair = [choose('Choose label A:', catalog)['name'], choose('Choose label B:', catalog)['name']]
+    policy = 'exclude' if input('Explicitly exclude states carrying both labels? (y/N): ').strip().lower() == 'y' else 'error'
+    system = SimpleNamespace(states={s['state_id']: SimpleNamespace(**s) for s in context['states']}, label_catalog=context['label_catalog'])
+    snapshot = resolve_pair(system, pair, policy)
+    selected = [s for s in context['states'] if s['state_id'] in snapshot['state_ids']]
+    if len(selected) > 500 or any(sum(value == label for value in snapshot['labels'].values()) < 3 for label in pair):
+        raise ValueError('Choose 6–500 states with at least three per selected label.')
+    missing = [s['name'] for s in selected if any(s['state_id'] not in source['state_ids'] for source in sources)]
+    if missing:
+        raise ValueError('Update source analyses first; missing labelled states: ' + ', '.join(missing))
+    for label in pair:
+        print(f"{label}: " + ', '.join(s['name'] for s in selected if snapshot['labels'][s['state_id']] == label))
     contexts = groups = None
     if input('Supply matched contexts and independent CV groups? (y/N): ').strip().lower() == 'y':
         contexts = {state['state_id']: input(f"Matched context for {state['name']} (same ligand/construct, etc.): ").strip() for state in selected}
         groups = {state['state_id']: input(f"Independent CV group for {state['name']}: ").strip() for state in selected}
     return dict(sources=[{key: source[key] for key in ['analysis_type', 'analysis_id', 'axis_index']} for source in sources],
-        state_ids=[state['state_id'] for state in selected], **label_config, target=target, reference=reference, comparison_mode=mode,
+        state_label_pair=pair, state_label_snapshot=snapshot, overlap_policy=policy,
         permutations=int(input('Permutation budget [5000]: ').strip() or 5000),
         stability_repeats=int(input('Descriptive stability repeats (0 disables) [200]: ').strip() or 200),
         seed=int(input('Random seed [0]: ').strip() or 0), contexts=contexts, cv_groups=groups,

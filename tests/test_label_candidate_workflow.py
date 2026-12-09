@@ -161,3 +161,23 @@ def test_structure_network_is_independent_of_pagination_and_keeps_mutation_inven
     assert structure_network(directory, 'comparison-0', 0, min_effect=.9)['total'] == 0
     # Mutation inventory survives candidate filtering; orange markers are chosen in the UI.
     assert structure_network(directory, 'comparison-0', 0, min_effect=.9)['mutations']['s0']
+
+
+def test_state_tag_membership_and_snapshot_freeze(dataset):
+    store, config, root = dataset
+    system = store.get_system('p', 's')
+    system.label_catalog = ['reference', 'target', 'ligand']
+    for i, state in enumerate(system.states.values()):
+        state.labels = ['reference' if i < 3 else 'target', 'ligand'] if i < 6 else []
+    params = {k: v for k, v in config.items() if k not in ('labels', 'state_ids', 'target', 'reference')}
+    result = build(store, 'p', 's', 'c', **params, state_label_pair=['reference', 'target'])
+    report = read_result(analysis_directory(store, 'p', 's', 'c', result['analysis_id']))
+    snapshot = report['metadata']['parameters']['state_label_snapshot']
+    assert len(snapshot['state_ids']) == 6
+    assert snapshot['state_labels']['s0'] == ['reference', 'ligand']
+    system.states['s6'].labels = ['target']
+    # Adding a tag includes the state automatically rather than silently retaining the prior six.
+    revised = build(store, 'p', 's', 'c', **params, state_label_pair=['reference', 'target'])
+    assert revised['analysis_id'] != result['analysis_id']
+    frozen = build(store, 'p', 's', 'c', **params, state_label_pair=['reference', 'target'], state_label_snapshot=snapshot)
+    assert frozen['analysis_id'] == result['analysis_id']

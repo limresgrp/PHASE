@@ -16,6 +16,7 @@ from phase.analysis.label_candidates import compute_candidates, cross_axis_candi
 from phase.potts.comparative_report import cluster_directory, _digest
 from phase.potts.comparative_interpretation import identity_snapshot
 from phase.services.analysis_annotations import list_schemes, get_scheme
+from phase.services.state_labels import resolve_pair
 from phase.services.project_store import _write_json
 
 ANALYSIS_TYPE = 'label_candidate_discovery'
@@ -66,7 +67,8 @@ def context(store, project, system_id, cluster):
     return dict(sources=sorted(sources, key=lambda r: (r['name'].casefold(), r['analysis_id'], r['axis_index'])),
                 analyses=sorted(analyses, key=lambda r: r['created_at'], reverse=True),
                 label_schemes=list_schemes(store, project, system_id),
-                states=[dict(state_id=sid, name=state.name) for sid, state in sorted(system.states.items(), key=lambda item: item[1].name.casefold())])
+                label_catalog=getattr(system, 'label_catalog', []),
+                states=[dict(state_id=sid, name=state.name, labels=getattr(state, 'labels', [])) for sid, state in sorted(system.states.items(), key=lambda item: item[1].name.casefold())])
 
 
 def load_features(store, project, system, cluster, sources, state_ids, support_mode, term_mode):
@@ -175,11 +177,23 @@ def load_features(store, project, system, cluster, sources, state_ids, support_m
     return np.column_stack(columns), features, provenance, axes, identities, canonical
 
 
-def build(store, project_id, system_id, cluster_id, *, sources, state_ids, scheme_id=None, labels=None,
+def build(store, project_id, system_id, cluster_id, *, sources, state_ids=None, scheme_id=None, labels=None,
           target=None, reference=None, comparison_mode='single', support_mode='common_support', term_mode='both',
           permutations=5000, stability_repeats=200, min_coverage=.8, seed=0, contexts=None, restrict_permutations=False,
-          cv_groups=None, module_distance=.4, predictive=True, annotations=None, name=None, progress_callback=None):
+          cv_groups=None, module_distance=.4, predictive=True, annotations=None, name=None, progress_callback=None,
+          state_label_pair=None, state_label_snapshot=None, overlap_policy='error'):
     system = store.get_system(project_id, system_id)
+    if state_label_pair:
+        if scheme_id or labels or comparison_mode != 'single':
+            raise ValueError('State label pairs use automatic membership and one pair per analysis, without per-analysis labels.')
+        snapshot = state_label_snapshot or resolve_pair(system, state_label_pair, overlap_policy)
+        if state_ids and set(state_ids) != set(snapshot['state_ids']):
+            raise ValueError('Label pair membership includes all matching states; do not supply a partial state list.')
+        state_ids = snapshot['state_ids']
+        labels = snapshot['labels']
+        target, reference = snapshot['categories']
+        state_label_snapshot = snapshot
+    state_ids = state_ids or []
     if not set(state_ids) <= set(system.states) or len(state_ids) < 6 or len(state_ids) > 500:
         raise ValueError('Choose 6–500 existing experimental states.')
     scheme = get_scheme(store, project_id, system_id, scheme_id) if scheme_id else None
@@ -219,6 +233,7 @@ def build(store, project_id, system_id, cluster_id, *, sources, state_ids, schem
         if annotation.get('url') and (urlparse(annotation['url']).scheme not in ('http', 'https') or not urlparse(annotation['url']).netloc):
             raise ValueError('Literature URLs must be explicit http/https links.')
     config = dict(sources=sources, state_ids=state_ids, labels=labels, scheme_snapshot=scheme, comparisons=comparisons,
+                  state_label_snapshot=state_label_snapshot,
                   support_mode=support_mode, term_mode=term_mode, permutations=permutations, stability_repeats=stability_repeats,
                   min_coverage=min_coverage, seed=seed, contexts=contexts, restrict_permutations=restrict_permutations,
                   cv_groups=cv_groups, module_distance=module_distance, predictive=predictive, annotations=annotations)
@@ -365,6 +380,8 @@ def _structure_basis(directory, comparison):
         keys = data['residue_keys'].astype(str).tolist()
     identities = json.loads((Path(directory) / 'residue_identities.json').read_text())
     return dict(residue_keys=keys,
+        residue_labels={r['key']: f"{r['reference_name']} ({r['key']})" for records in identities.values()
+                        for r in records if r.get('reference_name')},
         mutations={sid: [r for r in identities.get(sid, []) if r.get('mutated') is True] for sid in comparison['state_ids']},
         identity_available={sid: bool(identities.get(sid)) for sid in comparison['state_ids']})
 
@@ -389,10 +406,21 @@ def automatic_candidates(directory, comparison_id, min_effect=.5, min_recurrence
     if exclude_mutations:
         rows = [r for r in rows if not r['mutation_states']]
     selected = [r for r in rows if r['qualified'] or exploratory and r['strength_pass']]
+    strong = [r for r in rows if r['strength_pass']]
+    diagnostics = dict(
+        failures={reason: sum(reason in r['evidence_failures'] for r in strong)
+                  for reason in ['consensus_q', 'stability', 'loo']},
+        best_consensus_q=min((r['consensus_q'] for r in strong), default=None),
+        best_unadjusted_p=min((r['combined_p'] for r in strong), default=None),
+        strong_node_count=sum(r['term_type'] == 'node' for r in strong),
+        strong_edge_count=sum(r['term_type'] == 'edge' for r in strong),
+        strong_residue_count=len({key for r in strong for key in r['keys']}),
+        supported_residue_count=len({key for r in rows if r['qualified'] for key in r['keys']}))
     return dict(**_structure_basis(directory, comparison), terms=selected, total=len(selected),
         source_analysis_id=summary['metadata']['analysis_id'], comparison=comparison,
         automatic_implementation_sha256=hashlib.sha256(Path(__file__).read_bytes() + Path(cross_axis_candidates.__code__.co_filename).read_bytes()).hexdigest(),
         supported_count=sum(r['qualified'] for r in rows), strong_count=sum(r['strength_pass'] for r in rows),
+        diagnostics=diagnostics,
         tested_terms=sum(families.values()), correction_families=families,
         axes=summary['axes'], criteria=criteria, exploratory=exploratory,
         single_axis=len(summary['axes']) == 1,

@@ -7,6 +7,9 @@ from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
+from fastapi.concurrency import run_in_threadpool
+from pydantic import BaseModel, Field
+from phase.services.state_labels import save_labels, normalize_labels
 
 from backend.api.v1.analysis_cleanup import (
     cleanup_results_for_samples,
@@ -29,6 +32,45 @@ from backend.services.project_store import DescriptorState
 
 
 router = APIRouter()
+
+
+class StateLabelsRequest(BaseModel):
+    labels: list[str] = Field(max_length=64)
+
+
+class CreateLabelRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+
+
+@router.get('/projects/{project_id}/systems/{system_id}/labels')
+async def list_state_labels(project_id: str, system_id: str):
+    try:
+        system = await run_in_threadpool(project_store.get_system, project_id, system_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    return dict(labels=system.label_catalog, states={sid: state.labels for sid, state in system.states.items()})
+
+
+@router.post('/projects/{project_id}/systems/{system_id}/labels')
+async def create_state_label(project_id: str, system_id: str, payload: CreateLabelRequest):
+    try:
+        system = await run_in_threadpool(save_labels, project_store, project_id, system_id, create_label=payload.name)
+        return serialize_system(system)
+    except FileNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.put('/projects/{project_id}/systems/{system_id}/states/{state_id}/labels')
+async def update_state_labels(project_id: str, system_id: str, state_id: str, payload: StateLabelsRequest):
+    try:
+        system = await run_in_threadpool(save_labels, project_store, project_id, system_id, state_id=state_id, labels=payload.labels)
+        return serialize_system(system)
+    except FileNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 def _unlink_if_inside_system(project_id: str, system_id: str, rel_path: Optional[str]) -> None:
@@ -268,7 +310,12 @@ async def add_system_state(
     trajectory: Optional[UploadFile] = File(None),
     slice_spec: Optional[str] = Form(None),
     build_descriptors_after_upload: bool = Form(True),
+    labels: str = Form('[]'),
 ):
+    try:
+        state_labels = normalize_labels(json.loads(labels))
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(400, f'Labels must be a JSON list: {exc}') from exc
     try:
         system_meta = project_store.get_system(project_id, system_id)
     except FileNotFoundError:
@@ -280,7 +327,6 @@ async def add_system_state(
 
     if system_meta.reference_pdb_file:
         import tempfile
-        from fastapi.concurrency import run_in_threadpool
         from phase.workflows.reference_states import create_reference_state
         if int(bool(pdb)) + int(bool(source_state_id)) + int(use_reference) != 1:
             raise HTTPException(400, "Choose the reference topology, an existing state, or upload a new PDB.")
@@ -294,11 +340,12 @@ async def add_system_state(
                     await stream_upload(pdb, structure)
                 if trajectory:
                     await stream_upload(trajectory, traj)
-                await run_in_threadpool(create_reference_state, project_store, project_id, system_id,
+                created = await run_in_threadpool(create_reference_state, project_store, project_id, system_id,
                     name=state_name, pdb_path=structure, source_state_id=source_state_id, chain_id=chain_id,
                     trajectory=traj, slice_spec=slice_spec, build_descriptors=build_descriptors_after_upload,
                     trajectory_source=trajectory.filename if trajectory else None,
                     provenance={"source": "upload", "original_filename": pdb.filename} if pdb else None)
+                await run_in_threadpool(save_labels, project_store, project_id, system_id, state_id=created.state_id, labels=state_labels)
             return serialize_system(project_store.get_system(project_id, system_id))
         except (ValueError, OSError) as exc:
             raise HTTPException(400, str(exc)) from exc
@@ -338,6 +385,7 @@ async def add_system_state(
         resid_shift=shift_value,
         storage_key=storage_key,
     )
+    system_meta = await run_in_threadpool(save_labels, project_store, project_id, system_id, state_id=state_id, labels=state_labels)
     return serialize_system(system_meta)
 
 
@@ -397,7 +445,6 @@ async def upload_state_trajectory(
     state_meta = get_state_or_404(system_meta, state_id)
     if system_meta.reference_pdb_file:
         import tempfile
-        from fastapi.concurrency import run_in_threadpool
         from phase.workflows.reference_states import attach_trajectory
         from phase.workflows.macro_states import build_state_descriptors as build_core
         if resid_shift:

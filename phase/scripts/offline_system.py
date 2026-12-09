@@ -215,7 +215,14 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("--description")
     sp.add_argument("--use-slug-ids", action="store_true")
 
+    sp = sub.add_parser("set-labels", help="Replace state labels; no --label clears them")
+    sp.add_argument("--project-id", required=True)
+    sp.add_argument("--system-id", required=True)
+    sp.add_argument("--state-id", required=True)
+    sp.add_argument("--label", action="append", default=[])
+
     sp = sub.add_parser("add-state")
+    sp.add_argument("--label", action="append", default=[])
     sp.add_argument("--project-id", required=True)
     sp.add_argument("--system-id", required=True)
     sp.add_argument("--state-id", required=True)
@@ -283,7 +290,13 @@ def main(argv: list[str] | None = None) -> int:
             args.description,
             use_slug_ids=args.use_slug_ids,
         )
+    elif args.cmd == "set-labels":
+        from phase.services.state_labels import save_labels
+        save_labels(store, args.project_id, args.system_id, args.state_id, args.label)
+        print('State labels saved.')
     elif args.cmd == "add-state":
+        from phase.services.state_labels import save_labels, normalize_labels
+        normalize_labels(args.label)
         system = store.get_system(args.project_id, args.system_id)
         if system.reference_pdb_file:
             from phase.workflows.reference_states import create_reference_state
@@ -297,6 +310,7 @@ def main(argv: list[str] | None = None) -> int:
                 source_state_id=args.source_state_id, chain_id=args.chain_id,
                 trajectory=Path(args.traj).expanduser().resolve() if args.traj else None,
                 copy_traj=args.copy_traj, slice_spec=args.slice_spec, build_descriptors=not args.no_build_descriptors)
+            save_labels(store, args.project_id, args.system_id, state.state_id, args.label)
             print(state.state_id)
             return 0
         if not args.pdb:
@@ -317,6 +331,7 @@ def main(argv: list[str] | None = None) -> int:
             args.slice_spec,
             args.resid_shift,
         )
+        save_labels(store, args.project_id, args.system_id, args.state_id, args.label)
     elif args.cmd in {"reference", "alignment", "alignments", "attach-traj", "add-pdb-ids"}:
         from phase.workflows.reference_states import set_reference, load_alignment, attach_trajectory, import_pdb_ids
         system = store.get_system(args.project_id, args.system_id)

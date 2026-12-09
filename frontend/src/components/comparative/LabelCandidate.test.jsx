@@ -6,8 +6,8 @@ import { requestJSON } from '../../api/client';
 jest.mock('../../api/client');
 jest.mock('react-plotly.js', () => ({ data, layout }) => <div data-testid="candidate-plot" aria-label={layout.title.text}>{JSON.stringify(data)}</div>);
 jest.mock('../visualization/HotspotStructure', () => (props) => <div data-testid="candidate-structure">{props.legend}</div>);
-const states = Array.from({ length: 6 }, (_, i) => ({ state_id: `s${i}`, name: `PDB${i}` }));
-const context = { sources: [{ analysis_type: 'comparative_structural_report', analysis_id: 'source', axis_index: 0, name: 'Saved axis', state_ids: states.map((s) => s.state_id) }], states,
+const states = Array.from({ length: 6 }, (_, i) => ({ state_id: `s${i}`, name: `PDB${i}`, labels: [i < 3 ? 'A' : 'B', 'Ligand'] }));
+const context = { sources: [{ analysis_type: 'comparative_structural_report', analysis_id: 'source', axis_index: 0, name: 'Saved axis', state_ids: states.map((s) => s.state_id) }], states, label_catalog: ['A', 'B', 'Ligand'],
   label_schemes: [{ scheme_id: 'labels', revision: 1, name: 'Pharmacology', categories: ['A', 'B'], labels: Object.fromEntries(states.map((s, i) => [s.state_id, i < 3 ? 'A' : 'B'])) }] };
 const term = { feature_id: 'axis0:node:res_2', canonical_identity: 'THR_2', term_id: 'node:res_2', term_type: 'node', axis: 0,
   rank_biserial: 1, mean_difference: 3, hedges_g: 2, bh_q: .2, module_id: 'axis0-module1', observed_fraction: 1, support_count: 6, tested_axes: 1,
@@ -27,12 +27,12 @@ test('setup uses persisted axes and saved labels, reports counts, and submits no
   const button = screen.getByRole('button', { name: 'Run discovery' });
   expect(button).toBeDisabled();
   fireEvent.click(screen.getByRole('checkbox', { name: /Saved axis/ }));
-  fireEvent.change(screen.getByLabelText('Label scheme'), { target: { value: 'labels' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Select all labelled compatible structures' }));
+  fireEvent.change(screen.getByLabelText('Label A'), { target: { value: 'A' } });
+  fireEvent.change(screen.getByLabelText('Label B'), { target: { value: 'B' } });
   await waitFor(() => expect(button).toBeEnabled());
-  expect(screen.getByText(/A: 3.*B: 3/)).toBeInTheDocument();
+  expect(screen.getByText(/6 structures · labels: A: 3.*B: 3/)).toBeInTheDocument();
   fireEvent.click(button);
-  expect(submit).toHaveBeenCalledWith(expect.objectContaining({ scheme_id: 'labels', state_ids: states.map((s) => s.state_id), target: 'A', reference: 'B', support_mode: 'common_support', permutations: 5000, stability_repeats: 200 }));
+  expect(submit).toHaveBeenCalledWith(expect.objectContaining({ state_label_pair: ['A', 'B'], overlap_policy: 'error', support_mode: 'common_support', permutations: 5000, stability_repeats: 200 }));
   expect(submit.mock.calls[0][0]).not.toHaveProperty('model_fit');
 });
 

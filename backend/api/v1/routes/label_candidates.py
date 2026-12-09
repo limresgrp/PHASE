@@ -14,6 +14,7 @@ from backend.api.v1.common import project_store, get_queue
 from backend.api.v1.routes.experimental_benchmarks import call
 from phase.workflows.label_candidates import (context, load_features, analysis_directory,
                                               read_result, term_detail, structure_network, automatic_candidates, export)
+from phase.services.state_labels import resolve_pair
 
 router = APIRouter(prefix='/projects/{project_id}/systems/{system_id}/label-candidates')
 
@@ -36,7 +37,9 @@ class CandidateRequest(BaseModel):
         extra = 'forbid'
     cluster_id: str
     sources: list[Source] = Field(min_length=1, max_length=12)
-    state_ids: list[str] = Field(min_length=6, max_length=500)
+    state_ids: list[str] = Field(default_factory=list, max_length=500)
+    state_label_pair: list[str] | None = Field(default=None, min_length=2, max_length=2)
+    overlap_policy: Literal['error', 'exclude'] = 'error'
     scheme_id: str | None = None
     labels: dict[str, str] | None = None
     target: str | None = None
@@ -63,6 +66,24 @@ def params(payload):
     return json.loads(payload.model_dump_json() if hasattr(payload, 'model_dump_json') else payload.json())
 
 
+def resolve_request(payload, system):
+    p = params(payload)
+    if payload.state_label_pair:
+        if payload.scheme_id or payload.labels or payload.comparison_mode != 'single':
+            raise ValueError('Choose state labels, not a per-analysis scheme; one label pair is run at a time.')
+        snapshot = resolve_pair(system, payload.state_label_pair, payload.overlap_policy)
+        if payload.state_ids and set(payload.state_ids) != set(snapshot['state_ids']):
+            raise ValueError('All states with either label are included automatically; partial membership is not allowed.')
+        if any(sum(value == tag for value in snapshot['labels'].values()) < 3 for tag in snapshot['categories']):
+            raise ValueError('Candidate discovery needs at least 3 states per selected label.')
+        p.update(state_ids=snapshot['state_ids'], state_label_snapshot=snapshot)
+    elif bool(payload.scheme_id) == bool(payload.labels):
+        raise ValueError('Choose two state labels.')
+    if len(p['state_ids']) < 6:
+        raise ValueError('Candidate discovery needs at least 6 states, with at least 3 per label.')
+    return p
+
+
 @router.get('/context')
 async def choices(project_id: str, system_id: str, cluster_id: str):
     return await call(context, project_store, project_id, system_id, cluster_id)
@@ -71,7 +92,7 @@ async def choices(project_id: str, system_id: str, cluster_id: str):
 @router.post('/preview')
 async def preview(project_id: str, system_id: str, payload: CandidateRequest):
     def read():
-        p = params(payload)
+        p = resolve_request(payload, project_store.get_system(project_id, system_id))
         X, features, _, axes, _, _ = load_features(project_store, project_id, system_id, p['cluster_id'], p['sources'], p['state_ids'], p['support_mode'], p['term_mode'])
         import numpy as np
         return dict(n_states=len(X), n_features=len(features), complete_features=int(np.isfinite(X).all(axis=0).sum()),
@@ -83,11 +104,10 @@ async def preview(project_id: str, system_id: str, payload: CandidateRequest):
 async def submit(project_id: str, system_id: str, payload: CandidateRequest, queue=Depends(get_queue)):
     system = await call(project_store.get_system, project_id, system_id)
     await call(project_store.get_cluster_entry, project_id, system_id, payload.cluster_id)
-    if len(set(payload.state_ids)) != len(payload.state_ids) or not set(payload.state_ids) <= set(system.states):
+    p = await call(resolve_request, payload, system)
+    if len(set(p['state_ids'])) != len(p['state_ids']) or not set(p['state_ids']) <= set(system.states):
         raise HTTPException(400, 'Choose distinct existing states.')
-    if bool(payload.scheme_id) == bool(payload.labels):
-        raise HTTPException(400, 'Choose a saved scheme OR explicit labels.')
-    p = params(payload); cluster = p.pop('cluster_id')
+    cluster = p.pop('cluster_id')
     identifier = str(uuid.uuid4())
     job = await call(queue.enqueue, 'backend.label_candidate_tasks.run_label_candidate_job',
         args=(identifier, dict(project_id=project_id, system_id=system_id, cluster_id=cluster), p),

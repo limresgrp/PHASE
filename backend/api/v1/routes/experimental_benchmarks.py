@@ -13,6 +13,7 @@ import tempfile
 
 from backend.api.v1.common import project_store, get_queue
 from phase.services.analysis_annotations import list_schemes, save_scheme, delete_scheme, get_scheme, validate_scheme
+from phase.services.state_labels import resolve_pair
 from phase.analysis.experimental_benchmark import ANALYSIS_TYPE, benchmark_context, project_benchmark
 
 router = APIRouter(prefix='/projects/{project_id}/systems/{system_id}/experimental-benchmarks')
@@ -39,7 +40,9 @@ class Contrast(BaseModel):
 
 class BenchmarkRequest(BaseModel):
     cluster_id: str
-    state_ids: list[str] = Field(min_length=2)
+    state_ids: list[str] = Field(default_factory=list)
+    state_label_pair: list[str] | None = Field(default=None, min_length=2, max_length=2)
+    overlap_policy: Literal['error', 'exclude'] = 'error'
     contrasts: list[Contrast] = Field(min_length=1)
     scheme_id: str | None = None
     label_scheme: SchemeRequest | None = None
@@ -99,9 +102,21 @@ async def remove_scheme(project_id: str, system_id: str, scheme_id: str):
 @router.post('/analyses')
 async def submit(project_id: str, system_id: str, payload: BenchmarkRequest, queue=Depends(get_queue)):
     context = await call(benchmark_context, project_store, project_id, system_id, payload.cluster_id)
-    if not set(payload.state_ids) <= {s['state_id'] for s in context['states']} or len(set(payload.state_ids)) != len(payload.state_ids):
+    state_ids = payload.state_ids
+    tag_snapshot = None
+    if payload.state_label_pair:
+        if payload.scheme_id or payload.label_scheme:
+            raise HTTPException(400, 'Choose state labels, not a per-analysis scheme.')
+        tag_snapshot = await call(lambda: resolve_pair(project_store.get_system(project_id, system_id), payload.state_label_pair, payload.overlap_policy))
+        if state_ids and set(state_ids) != set(tag_snapshot['state_ids']):
+            raise HTTPException(400, 'Label comparisons include all matching states automatically.')
+        state_ids = tag_snapshot['state_ids']
+        nonstatic = [s['name'] for s in context['states'] if s['state_id'] in state_ids and s['n_frames'] > 1]
+        if nonstatic:
+            raise HTTPException(400, f'This benchmark requires static states; matching multi-frame states: {", ".join(nonstatic)}. No matching states were silently omitted.')
+    if len(state_ids) < 2 or not set(state_ids) <= {s['state_id'] for s in context['states']} or len(set(state_ids)) != len(state_ids):
         raise HTTPException(400, 'Choose distinct existing states.')
-    if bool(payload.scheme_id) == bool(payload.label_scheme):
+    if not tag_snapshot and bool(payload.scheme_id) == bool(payload.label_scheme):
         raise HTTPException(400, 'Choose one label scheme or provide one explicit scheme.')
     models = {m['model_id'] for m in context['models']}
     if any(c.model_a_id == c.model_b_id or not {c.model_a_id, c.model_b_id} <= models for c in payload.contrasts):
@@ -115,7 +130,10 @@ async def submit(project_id: str, system_id: str, payload: BenchmarkRequest, que
     params = _dump(payload); cluster_id = params.pop('cluster_id')
     # Resolve annotations before enqueue: editing a scheme while the job waits
     # must not silently change the submitted experiment.
-    if payload.scheme_id:
+    if tag_snapshot:
+        snapshot = tag_snapshot
+        params.update(state_ids=state_ids, state_label_snapshot=snapshot)
+    elif payload.scheme_id:
         snapshot = await call(get_scheme, project_store, project_id, system_id, payload.scheme_id)
         params.update(scheme_id=None, label_scheme=snapshot)
     else:

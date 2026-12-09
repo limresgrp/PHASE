@@ -475,3 +475,13 @@ def test_support_provenance_and_regional_projection_freeze_original_state_scope(
     assert projected['support_views']['raw']['support_scope'] == 'per_state_observed_terms'
     with np.load(directory / 'analysis.npz') as data:
         assert 'support_node_mask' in data and 'raw_support_edge_mask' in data
+
+
+def test_state_tag_benchmark_persists_membership_and_all_tags(store):
+    for i, state in enumerate(store.states.values()):
+        state.labels = ['A' if i % 2 == 0 else 'B', 'ligand']
+    result = run_experimental_benchmark('p', 's', 'c', store=store,
+        state_label_pair=['A', 'B'], contrasts=[dict(model_a_id='a', model_b_id='b')])
+    assert set(result['state_ids']) == set(store.states)
+    assert result['label_scheme_snapshot']['source'] == 'state_labels'
+    assert result['label_scheme_snapshot']['state_labels']['s0'] == ['A', 'ligand']

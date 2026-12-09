@@ -79,6 +79,12 @@ def test_workflow_reuses_saved_results_and_separates_exploration_from_supported_
     assert len(supported['automatic_implementation_sha256']) == 64
     exploratory = automatic_candidates(directory, 'comparison-0', exploratory=True)
     assert exploratory['total'] > 0 and all(not r['qualified'] for r in exploratory['terms'])
+    diagnostics = exploratory['diagnostics']
+    assert diagnostics['failures']['consensus_q'] == exploratory['strong_count']
+    assert diagnostics['failures']['stability'] == diagnostics['failures']['loo'] == 0
+    assert diagnostics['strong_node_count'] + diagnostics['strong_edge_count'] == exploratory['strong_count']
+    assert diagnostics['strong_residue_count'] == len({k for r in exploratory['terms'] for k in r['keys']})
+    assert all('consensus_q' in r['evidence_failures'] for r in exploratory['terms'])
     assert exploratory['mutations']['s0']
     all_terms = automatic_candidates(directory, 'comparison-0', max_q=1, min_effect=0)
     only_nodes = automatic_candidates(directory, 'comparison-0', max_q=1, min_effect=0, term_type='node')

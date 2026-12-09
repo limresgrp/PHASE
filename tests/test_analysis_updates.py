@@ -239,3 +239,14 @@ def test_real_hotspot_update_keeps_id_and_final_npz_path(store):
     assert len(list(directory.parent.iterdir())) == 1
     assert (store.root / updated['paths']['summary_npz']).is_file()
     assert '.analysis-update-' not in updated['paths']['summary_npz']
+
+
+def test_tag_benchmark_coverage_excludes_unrelated_and_overlapping_states():
+    from types import SimpleNamespace
+    from phase.services.analysis_updates import coverage_for_analysis
+    states = {sid: SimpleNamespace(name=sid, labels=tags, n_frames=1, descriptor_file='d.npz')
+              for sid, tags in [('a', ['A']), ('b', ['B']), ('both', ['A', 'B']), ('other', ['ligand'])]}
+    metadata = dict(analysis_type='experimental_structure_benchmark', state_ids=['a'],
+                    label_scheme_snapshot=dict(source='state_labels', categories=['A', 'B'], overlap_policy='exclude'))
+    coverage = coverage_for_analysis(metadata, states, [])
+    assert [s['state_id'] for s in coverage['missing_states']] == ['b']

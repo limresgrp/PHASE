@@ -99,6 +99,7 @@ class DescriptorState:
     reference_alignment: Optional[Dict[str, Any]] = None
     alignment_status: Optional[str] = None
     missing_residue_keys: List[str] = field(default_factory=list)
+    labels: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -130,6 +131,7 @@ class SystemMetadata:
     reference_residue_records: List[Dict[str, Any]] = field(default_factory=list)
     reference_alignment_metadata_file: Optional[str] = None
     reference_selection: Optional[str] = None
+    label_catalog: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -277,6 +279,8 @@ class ProjectStore:
         payload = _read_json(meta_path)
         system_meta = self._decode_system(payload)
         self._hydrate_system(system_meta)
+        from phase.services.state_labels import apply_state_labels
+        apply_state_labels(system_meta, self._system_dir(project_id, system_id))
         return system_meta
 
     def _decode_system(self, payload: Dict[str, Any]) -> SystemMetadata:
@@ -376,7 +380,7 @@ class ProjectStore:
                 else:
                     target_path.mkdir(parents=True, exist_ok=True)
 
-            for legacy_name in (STATES_METADATA_FILENAME, METASTABLE_METADATA_FILENAME):
+            for legacy_name in (STATES_METADATA_FILENAME, METASTABLE_METADATA_FILENAME, "state_labels.json"):
                 source_path = source_dir / legacy_name
                 if source_path.is_file():
                     shutil.copy2(source_path, staging_dir / legacy_name)
@@ -963,6 +967,8 @@ class ProjectStore:
         return states
 
     def _sync_states_metadata(self, metadata: SystemMetadata) -> None:
+        from phase.services.state_labels import apply_state_labels
+        apply_state_labels(metadata, self._system_dir(metadata.project_id, metadata.system_id))
         for sid, st in (metadata.states or {}).items():
             state = st if isinstance(st, DescriptorState) else DescriptorState(**dict(st))
             state_id = getattr(state, "state_id", None) or sid

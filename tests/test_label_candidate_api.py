@@ -101,3 +101,22 @@ def test_cleanup_tracks_candidate_state_model_and_sample_dependencies():
     assert _analysis_is_orphan(meta, {'assigned'}, {'a', 'b'}, {'s0'})
     assert _analysis_is_orphan(meta, {'assigned'}, {'a'}, {'s0', 's1'})
     assert _analysis_is_orphan(meta, set(), {'a', 'b'}, {'s0', 's1'})
+
+
+def test_tag_pair_submission_freezes_all_state_membership(api):
+    client, queued, store, config, _ = api
+    system = store.get_system('p', 's')
+    system.label_catalog = ['A', 'B', 'ligand']
+    for i, state in enumerate(system.states.values()):
+        state.labels = ['A' if i < 3 else 'B', 'ligand'] if i < 6 else []
+    body = {k: v for k, v in config.items() if k not in ('labels', 'state_ids', 'target', 'reference')}
+    body.update(cluster_id='c', state_label_pair=['A', 'B'])
+    response = client.post(BASE + '/analyses', json=body)
+    assert response.status_code == 200, response.text
+    submitted = queued[0][1]['args'][2]
+    assert submitted['state_ids'] == [f's{i}' for i in range(6)]
+    assert submitted['state_label_snapshot']['state_labels']['s0'] == ['A', 'ligand']
+    system.states['s6'].labels = ['A']
+    assert len(submitted['state_ids']) == 6
+    partial = client.post(BASE + '/analyses', json={**body, 'state_ids': [f's{i}' for i in range(6)]})
+    assert partial.status_code == 400 and 'partial' in partial.text

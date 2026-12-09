@@ -65,6 +65,12 @@ def cross_axis_candidates(rows, axes, min_effect=.5, min_recurrence=1., max_q=.0
         for row, qvalue in zip(family, bh_adjust([r['combined_p'] for r in family])):
             row['consensus_q'] = min(1., float(qvalue) * harmonic)
             row['qualified'] = bool(row['strength_pass'] and row['stability_pass'] and row['loo_pass'] and row['consensus_q'] <= max_q)
+            row['evidence_failures'] = ([reason for reason, failed in [
+                ('incomplete_axis_evidence', not row['complete']),
+                ('effect_strength', row['discrimination_score'] is None or row['discrimination_score'] < min_effect),
+                ('axis_recurrence', row['recurrence'] < min_recurrence),
+                ('consensus_q', row['consensus_q'] > max_q),
+                ('stability', not row['stability_pass']), ('loo', not row['loo_pass'])] if failed])
             row['status'] = ('supported across saved axes' if row['qualified'] else
                 'incomplete evidence' if not row['complete'] else
                 'strong but not fully supported' if row['strength_pass'] else 'below effect/recurrence thresholds')

@@ -18,8 +18,9 @@ Computation runs in a separate temporary directory; the old result remains
 available until the complete replacement is ready. A failed computation or
 publication restores/leaves the previous result. Concurrent stale updates are
 rejected. Original structures, model contrasts, annotation snapshot,
-hotspot references and analysis settings are retained. Newly added structures are
-initially unlabelled in that snapshot. Scores, common support, ranks, statistics,
+hotspot references and analysis settings are retained. For state-tag benchmarks, coverage lists only states matching the chosen label
+pair. An explicit update resolves the full current tagged cohort and refreshes its
+label snapshot; legacy scheme-based updates retain their original snapshot. Scores, common support, ranks, statistics,
 fingerprints and maps are recomputed together: adding structures can change ranks
 and common-support scores even for previously included structures.
 
@@ -104,7 +105,7 @@ This is an independent analysis. Existing model-pair, Sampling Explorer, hotspot
 1. Create a PDB-only state for each experimental structure on the System page (or console), then build descriptors. Missing residues are allowed.
 2. Assign these states to the same cluster categorical basis. Previously added states are read through their individual assigned MD sample files, not through the original cluster frame table.
 3. Use full or combined Potts models from that cluster. Raw delta correction patches are not full endpoints and are rejected.
-4. Select at least two static states and one or more ordered contrasts `(model A, model B)`. At least two contrasts are needed for a 2D axis map; three compatible contrasts form a model triangle for the algebra check.
+4. Select two state labels (all their static states are included) and one or more ordered contrasts `(model A, model B)`. At least two contrasts are needed for a 2D axis map; three compatible contrasts form a model triangle for the algebra check.
 
 A selected assignment must contain exactly one valid frame. The benchmark never silently selects a trajectory's first frame or averages a trajectory and calls it an experimental structure. Create a separate PDB-only state if necessary. Ordinary unassigned labels (-1) are errors, not masked missing residues. Missing coordinates use the framework's -2 marker.
 
@@ -114,17 +115,22 @@ By default, missing assignments can be generated automatically for descriptor-re
 
 Open **Structure benchmark** in the system top navigation. The left sidebar contains the cluster and all existing benchmark results. Click a result to open its dedicated result URL.
 
-Use **Label schemes** to create/load/edit/delete system-level annotations. They are saved under:
+Create/edit multiple labels on **System → States**, either while adding a state
+or later using **Edit state labels**. For example a structure may carry both
+`Antagonist` and its ligand name `ZMA`.
 
-```text
-systems/<system_id>/analysis_annotations/label_schemes/<scheme_id>.json
-```
+Click **New benchmark**, choose state labels A/B and model contrasts. Every matching
+state is automatically included. States with both tags must be corrected or
+explicitly excluded (recorded in metadata); they cannot enter both groups.
+All matching states must be static/single-frame; trajectory states cause a clear
+error rather than being silently discarded. Additional tags do not affect grouping.
+Each group must contain at least one state. All run parameters are in the overlay.
+Jobs run asynchronously and work with one RQ worker.
 
-They do not rename states or modify scientific state metadata. A scheme contains a name, categorical/ordinal kind, categories, and a map of state IDs to labels. Labels can be arbitrary strings. Categorical lists have no implied order. For ordinal schemes, explicitly enter categories from low to high; PHASE never guesses order from their names. Unlabelled structures remain visible but are excluded from label-based statistics.
-
-Click **New benchmark** to choose static states, the scheme, contrasts, AUC groups, fingerprint/distance methods, hotspot mode and numerical options. All run parameters are in the overlay, not the sidebar. Jobs run asynchronously and report progress; a single RQ worker is sufficient, with no nested queue-job waiting.
-
-The saved label scheme is snapshotted when the web job is submitted, including its revision. Editing/deleting the scheme while a job waits does not change the submitted labels. Saved results retain the snapshot permanently unless the result itself is deleted.
+Membership and all state tags are frozen when the web job is submitted. Editing
+labels cannot change queued inputs or saved results. Explicit reruns/updates use
+the current tags. Old results and legacy scheme configurations remain readable;
+their assignments are not automatically migrated onto states.
 
 Result tabs:
 
@@ -140,7 +146,7 @@ Use the Info button for provenance and parameters, Delete to remove a result, an
 
 ## Console and Python CLI
 
-Open a cluster in `./scripts/phase_console.sh` and choose **Experimental Structure Benchmark**. The interactive workflow asks for static states, a saved or new label scheme, several model contrasts, optional AUC categories and hotspot references, fingerprint settings and thresholds. New label schemes are persisted at system level just as on the webserver.
+Open a cluster in `./scripts/phase_console.sh` and choose **Experimental Structure Benchmark**. The interactive workflow asks for two state labels and automatically includes all matching static states, then asks for model contrasts, optional AUC categories and hotspot references, fingerprint settings and thresholds.
 
 The standalone interactive wrapper is:
 
@@ -161,24 +167,15 @@ Example configuration (replace all IDs):
 ```json
 {
   "name": "Supplied experimental structures",
-  "state_ids": ["structure_1", "structure_2", "structure_3"],
+  "state_label_pair": ["Antagonist", "Agonist"],
+  "overlap_policy": "error",
   "contrasts": [
     {"model_a_id": "model_A", "model_b_id": "model_B"},
     {"model_a_id": "model_A", "model_b_id": "model_C"},
     {"model_a_id": "model_B", "model_b_id": "model_C"}
   ],
-  "label_scheme": {
-    "name": "Scientist-supplied ordering",
-    "kind": "ordinal",
-    "categories": ["group_low", "group_middle", "group_high"],
-    "labels": {
-      "structure_1": "group_low",
-      "structure_2": "group_middle",
-      "structure_3": "group_high"
-    }
-  },
-  "positive_label": "group_high",
-  "negative_label": "group_low",
+  "positive_label": "Agonist",
+  "negative_label": "Antagonist",
   "best_oriented": false,
   "fingerprint_mode": "standardized",
   "distance": "euclidean",
@@ -190,20 +187,20 @@ Example configuration (replace all IDs):
 }
 ```
 
-Supply exactly one of `label_scheme` (explicit snapshot) or `scheme_id` (saved system annotation). `state_samples` optionally maps state IDs to explicit assigned sample IDs. For ensemble hotspots, each contrast can include `reference_a` and `reference_b`, lists of assigned MD sample IDs. If omitted, PHASE attempts suggestions from the endpoint model training states; empty or overlapping references fail explicitly. Prefer independent held-out reference MDs where possible.
+Use `state_label_pair` for automatic membership; do not supply a partial state
+list. `state_samples` optionally maps matching state IDs to explicit assignments.
+For ensemble hotspots, each contrast can include `reference_a` and `reference_b`
+lists of assigned MD samples. Prefer independent held-out references.
+Legacy explicit `label_scheme` or `scheme_id` JSON inputs remain accepted for
+reproducibility, including ordinal studies, but new interactive runs use state tags.
 
-Label management without running an analysis:
+To replace state labels without running an analysis:
 
 ```bash
-python -m phase.scripts.experimental_structure_benchmark --root "$PHASE_DATA_ROOT" \
-  --project-id PROJECT --system-id SYSTEM --list-label-schemes
-python -m phase.scripts.experimental_structure_benchmark --root "$PHASE_DATA_ROOT" \
-  --project-id PROJECT --system-id SYSTEM --save-label-scheme labels.json
-python -m phase.scripts.experimental_structure_benchmark --root "$PHASE_DATA_ROOT" \
-  --project-id PROJECT --system-id SYSTEM --delete-label-scheme SCHEME_UUID
+python -m phase.scripts.offline_system --root "$PHASE_DATA_ROOT" set-labels \
+  --project-id PROJECT --system-id SYSTEM --state-id STATE \
+  --label Antagonist --label ZMA
 ```
-
-A scheme JSON can include `scheme_id` to update an existing scheme; revisions increment. Direct `label_scheme` configurations are snapshotted but not automatically registered as reusable annotations. Use the save command or interactive workflow to persist them.
 
 ## Mathematical Definitions
 
@@ -330,10 +327,14 @@ Atomic publication prevents incomplete artifacts appearing as results. Label-sch
 
 ## API Overview
 
-System prefix: `/api/v1/projects/{project}/systems/{system}/experimental-benchmarks`.
+State labels: `GET/POST /api/v1/projects/{project}/systems/{system}/labels`
+and `PUT /api/v1/projects/{project}/systems/{system}/states/{state}/labels`
+with JSON `{"labels": ["Antagonist", "ZMA"]}`. An empty list clears a state's tags.
 
-- `GET /context?cluster_id=...`: models, states, assignments and saved label schemes.
-- `GET/POST /label-schemes`, `PUT/DELETE /label-schemes/{scheme_id}`: persistent analysis annotations.
+Benchmark prefix: `/api/v1/projects/{project}/systems/{system}/experimental-benchmarks`.
+
+- `GET /context?cluster_id=...`: models, states (with tags), assignments and reusable label catalog.
+- Legacy `label-schemes` endpoints remain available for explicit historical configurations.
 - `POST /analyses`: enqueue a benchmark (configuration plus cluster_id).
 - `GET /analyses/{analysis_id}?cluster_id=...`: compact saved result summary.
 - `GET /analyses/{analysis_id}/download?cluster_id=...`: CSV/JSON/NPZ ZIP bundle.

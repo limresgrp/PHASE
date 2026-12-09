@@ -7,7 +7,7 @@ from pathlib import Path
 
 def interactive_config(store, project, system, cluster):
     from phase.analysis.experimental_benchmark import benchmark_context
-    from phase.services.analysis_annotations import save_scheme
+    from phase.services.state_labels import resolve_pair
     context = benchmark_context(store, project, system, cluster)
     def choose(title, rows, identity, multiple=False):
         print(title)
@@ -18,29 +18,18 @@ def interactive_config(store, project, system, cluster):
         if not indices or any(i < 0 or i >= len(rows) for i in indices) or len(set(indices)) != len(indices) or (not multiple and len(indices) != 1):
             raise ValueError('Select valid, distinct menu numbers.')
         return [rows[i] for i in indices] if multiple else rows[indices[0]]
-    states = choose('Select PDB-only/static states (assignments must contain exactly one frame):',
-                    [s for s in context['states'] if s['n_frames'] <= 1], 'state_id', True)
-    state_ids = [s['state_id'] for s in states]
-    if len(states) < 2:
-        raise ValueError('Select at least two states.')
-    saved = context['label_schemes']
-    use_saved = saved and input('Use a saved label scheme? [Y/n]: ').lower() != 'n'
-    config = {'state_ids': state_ids, 'contrasts': [], 'state_samples': {}}
-    if use_saved:
-        scheme = choose('Select label scheme:', saved, 'scheme_id')
-        config['scheme_id'] = scheme['scheme_id']
-    else:
-        name = input('Label scheme name: ').strip()
-        kind = input('Scheme kind (categorical/ordinal) [categorical]: ').strip() or 'categorical'
-        categories = [v.strip() for v in input('Categories, comma separated (for ordinal, explicit low-to-high order): ').split(',')]
-        labels = {}
-        for state in states:
-            label = input(f"Label for {state['name']} (blank = unlabelled): ").strip()
-            if label:
-                labels[state['state_id']] = label
-        scheme = save_scheme(store, project, system, {'name': name, 'kind': kind, 'categories': categories, 'labels': labels})
-        config['scheme_id'] = scheme['scheme_id']
-    print(f"Label scheme: {scheme['name']} ({scheme['kind']}); supplied category list/order: {', '.join(scheme['categories'])}")
+    catalog = [dict(name=label) for label in context.get('label_catalog', [])]
+    if len(catalog) < 2:
+        raise ValueError('Add state labels on the System page or with set-labels first.')
+    pair = [choose('Choose label A:', catalog, 'name')['name'], choose('Choose label B:', catalog, 'name')['name']]
+    policy = 'exclude' if input('Explicitly exclude states carrying both labels? (y/N): ').strip().lower() == 'y' else 'error'
+    snapshot = resolve_pair(store.get_system(project, system), pair, policy)
+    states = [s for s in context['states'] if s['state_id'] in snapshot['state_ids']]
+    nonstatic = [s['name'] for s in states if s['n_frames'] > 1]
+    if nonstatic:
+        raise ValueError('Benchmark needs static structures; matching trajectory states: ' + ', '.join(nonstatic))
+    print('Automatically included states: ' + ', '.join(s['name'] for s in states))
+    config = {'state_label_pair': pair, 'state_label_snapshot': snapshot, 'overlap_policy': policy, 'contrasts': [], 'state_samples': {}}
     for state in states:
         if len(state['assigned_samples']) > 1:
             config['state_samples'][state['state_id']] = choose(f"Choose single-frame assignment for {state['name']}:", state['assigned_samples'], 'sample_id')['sample_id']

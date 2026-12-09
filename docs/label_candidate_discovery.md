@@ -4,11 +4,12 @@
 
 Ask **which local PHASE residue and interaction contributions associate with a
 user-supplied experimental label**. Examples include pharmacology, ligand family,
-coupling partner, construct, or experimental method. Keep these in separate label
-schemes when they overlap: an agonist-bound structure can also be G-protein coupled.
-Categories within one scheme are mutually exclusive; the comparison matrix is
-within that scheme, not a test between unrelated annotation dimensions. These are separate hypotheses:
-the analysis does not determine which label is biologically correct or causal.
+coupling partner, construct, or experimental method. Assign multiple reusable tags
+on **System → States**, e.g. `Antagonist` and `ZMA`. Comparisons choose two tags
+and automatically include every state with either tag. Additional tags are ignored.
+A state carrying both selected tags must be corrected or explicitly excluded
+(the exclusions are saved); it cannot be counted in both groups. Labels are
+user-supplied hypotheses, not automatically verified biology or causal mechanisms.
 
 PHASE contributions are model-score decomposition terms. Candidate importance
 denotes structural association with supplied labels and does not establish causality.
@@ -25,9 +26,10 @@ black-box classifier.
 2. Open **Label candidates** in the system navigation and click **New analysis**.
 3. Select the persisted axes. Use each model pair only once; reversed duplicates
    are rejected. All selected structures must exist in every selected source.
-4. Load a reusable label scheme or enter labels for the structures. Custom labels
-   can be saved as a reusable system-level scheme.
-5. Select structures and target/reference labels, or all eligible label comparisons.
+4. Choose state labels A and B. Their states are included automatically (at least
+   three states per group, six overall). Create/edit tags on the System page.
+5. Inspect group counts and overlapping states. If a matching state is absent
+   from a selected source, update that source first; PHASE never drops it silently.
 6. Optionally enter matched contexts and independent validation groups. Read the
    distinctions below; these are not interchangeable with biological labels.
 7. Run discovery. One ordinary background worker is sufficient. Progress and
@@ -160,11 +162,43 @@ is no automatic top-k fallback. Positive optional stability/LOO thresholds requi
 those values on every axis; unavailable evidence does not pass. Those sensitivity
 measures are descriptive, not predictive validation or proof against confounding.
 
+### Understanding the Counts
+
+**Terms with strong effects** counts nodes and pairs that exceed the effect-size
+threshold on the required axes. Recurrence means agreement across model
+contrasts, not recurrence over trajectory frames, time persistence or independent
+replication. One term is a residue node or a residue-pair interaction, so 18 terms
+do not in general imply 18 distinct residues. The page reports node terms, pair
+terms and distinct touched residues separately.
+
+**Terms passing all checks** additionally requires the consensus q and any
+optional stability/LOO checks. Zero passing terms does not establish absence of
+label separation. The page identifies which check failed, the best adjusted q,
+and the best unadjusted all-axis p among the strong terms. Failure counts may
+overlap. A q-value of 1 means insufficient evidence under this correction, not a
+100% probability that the association is false. A small unadjusted p alone does
+not pass the corrected test.
+
+Use **Inspect N strong terms in 3D (exploratory)** to explicitly visualize strong
+terms that do not pass all checks. The exploratory warning remains visible.
+No threshold is silently relaxed and their supported status does not change.
+
 Use **Highlight in 3D** to show the selected automatic network. Darker **teal**
 means stronger unsigned discrimination (0–1); it does not mean antagonist-like,
-inverse-agonist-like, A-like or B-like. Colored residues are node terms and lines
-are interaction terms. An edge endpoint need not itself have a discriminative
-node term. Orange mutation markers retain their separate PDB-specific meaning.
+inverse-agonist-like, A-like or B-like.
+
+By default, **Color residues touched by selected interactions** colors a residue
+by the maximum strength among its selected node term and selected incident edge
+terms. Thus a relevant interaction is visible on the protein even if its
+endpoints do not have individually selected node terms. This is a **display
+projection**, not independent evidence for either residue. It does not add terms,
+recompute statistics, change q-values, or sum repeated contributions. Hover
+identifies the source interaction when an edge supplies the displayed strength.
+Disable the option to color only independently selected node terms.
+
+Interaction lines are off by default in the automatic map; enable **Show
+interaction lines** to draw the selected pairs. Orange mutation markers retain
+their separate PDB-specific meaning and can override teal at mutated sites.
 The heatmap shows magnitude per axis; hover reveals signed effects and consensus
 q. The JSON download records criteria, per-axis evidence and source provenance.
 
@@ -182,10 +216,9 @@ Statistical references: [BY FDR and dependence assumptions](https://www.statsmod
 | Parameter | Default | Meaning |
 | --- | --- | --- |
 | `sources` | required | Persisted analysis type, UUID, and zero-based axis index. |
-| `state_ids` | required | Distinct experimental structures present in every source; 6–500 states. |
-| `scheme_id` or `labels` | required | One saved label-scheme revision or an explicit state-to-label map. |
-| `target` | required in single mode | Label with positive effect direction. |
-| `reference` | all other labels | One other label, or `null` for one-vs-rest. |
+| `state_label_pair` | required in normal UI/console | Two reusable state tags; first is target, second reference. All members are selected automatically. |
+| `overlap_policy` | `error` | Reject overlapping states; `exclude` explicitly removes and records them. |
+| `state_ids` | automatic | All matching states, present in every source; 6–500 states. Partial lists are rejected in tag mode. |
 | `comparison_mode` | `single` | `single`, `one_vs_rest`, or `pairwise`. |
 | `support_mode` | `common_support` | Fixed supported features. `raw` retains masks; incomplete features are descriptive only. |
 | `term_mode` | `both` | `nodes`, `edges`, or `both`. |
@@ -363,11 +396,8 @@ Example config (replace IDs and provide at least three structures per label):
     "analysis_id": "PERSISTED_ANALYSIS_UUID",
     "axis_index": 0
   }],
-  "state_ids": ["S1", "S2", "S3", "S4", "S5", "S6"],
-  "labels": {"S1": "target", "S2": "target", "S3": "target",
-             "S4": "reference", "S5": "reference", "S6": "reference"},
-  "target": "target",
-  "reference": "reference",
+  "state_label_pair": ["Antagonist", "Inverse agonist"],
+  "overlap_policy": "error",
   "support_mode": "common_support",
   "permutations": 5000,
   "stability_repeats": 200,
@@ -377,8 +407,11 @@ Example config (replace IDs and provide at least three structures per label):
 }
 ```
 
-Use `scheme_id` instead of `labels` to snapshot a saved scheme revision. The
-source axis selector is based on persisted axes, rather than accepting arbitrary
+The submitted membership and full state tags are frozen in
+`parameters.state_label_snapshot`. Changing tags does not modify old results.
+Previously saved analyses remain readable. Legacy explicit `labels`/`scheme_id`
+JSON configurations are still supported, but no automatic scheme-to-tag migration
+is performed. The source axis selector is based on persisted axes, rather than accepting arbitrary
 models whose energies have not yet been evaluated.
 
 ## Outputs and Reproducibility

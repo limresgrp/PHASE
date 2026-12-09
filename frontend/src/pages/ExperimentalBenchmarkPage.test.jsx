@@ -12,9 +12,9 @@ jest.mock('../components/common/HelpDrawer', () => () => null);
 jest.mock('../components/visualization/ExperimentalBenchmarkResults', () => ({ result }) => <div data-testid="results">{result.metadata.name}</div>);
 
 const choices = {
-  states: ['s1', 's2'].map((state_id) => ({ state_id, name: state_id, n_frames: 1, descriptor_ready: true, assigned_samples: [{ sample_id: state_id, name: state_id }] })),
+  states: ['s1', 's2'].map((state_id) => ({ state_id, name: state_id, labels: [state_id === 's1' ? 'A' : 'B'], n_frames: 1, descriptor_ready: true, assigned_samples: [{ sample_id: state_id, name: state_id }] })),
   models: [{ model_id: 'a', name: 'Model A' }, { model_id: 'b', name: 'Model B' }], md_samples: [],
-  label_schemes: [{ scheme_id: 'labels', name: 'User labels', kind: 'ordinal', revision: 1, categories: ['arbitrary-low', 'arbitrary-high'], labels: { s1: 'arbitrary-low', s2: 'arbitrary-high' } }],
+  label_catalog: ['A', 'B'], label_schemes: [{ scheme_id: 'labels', name: 'User labels', kind: 'ordinal', revision: 1, categories: ['arbitrary-low', 'arbitrary-high'], labels: { s1: 'arbitrary-low', s2: 'arbitrary-high' } }],
 };
 
 beforeEach(() => {
@@ -42,8 +42,10 @@ test('run hyperparameters stay in the popup and submit a background benchmark', 
   fireEvent.click(screen.getByRole('button', { name: /New benchmark/ }));
   const dialog = screen.getByRole('dialog');
   expect(within(dialog).getByText('Model contrasts')).toBeInTheDocument();
+  fireEvent.change(within(dialog).getByLabelText('Label A'), { target: { value: 'A' } });
+  fireEvent.change(within(dialog).getByLabelText('Label B'), { target: { value: 'B' } });
   fireEvent.click(within(dialog).getByRole('button', { name: 'Run benchmark' }));
-  await waitFor(() => expect(api.requestJSON).toHaveBeenCalledWith(expect.stringMatching(/experimental-benchmarks\/analyses$/), expect.objectContaining({ method: 'POST', body: expect.objectContaining({ state_ids: ['s1', 's2'], scheme_id: 'labels', fingerprint_mode: 'standardized' }) })));
+  await waitFor(() => expect(api.requestJSON).toHaveBeenCalledWith(expect.stringMatching(/experimental-benchmarks\/analyses$/), expect.objectContaining({ method: 'POST', body: expect.objectContaining({ state_label_pair: ['A', 'B'], overlap_policy: 'error', fingerprint_mode: 'standardized' }) })));
 });
 
 test('saved regional scope and edge mode request derived results and can restore whole protein', async () => {
@@ -58,13 +60,11 @@ test('saved regional scope and edge mode request derived results and can restore
   await screen.findByTestId('results');
   expect(api.requestJSON.mock.calls.at(-1)[0]).toMatch(/analyses\/saved\?cluster_id=c$/);
 });
-test('annotation editor uses explicit ordinal ordering and saves labels separately', async () => {
+test('labels are managed on states rather than a per-analysis scheme editor', async () => {
   page(); await screen.findByText('Saved benchmark');
-  fireEvent.click(screen.getByRole('button', { name: /Label schemes/ }));
-  const dialog = screen.getByRole('dialog');
-  fireEvent.change(within(dialog).getByLabelText('Load scheme'), { target: { value: 'labels' } });
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Save scheme' }));
-  await waitFor(() => expect(api.requestJSON).toHaveBeenCalledWith(expect.stringMatching(/label-schemes\/labels$/), expect.objectContaining({ method: 'PUT', body: expect.objectContaining({ categories: ['arbitrary-low', 'arbitrary-high'], labels: { s1: 'arbitrary-low', s2: 'arbitrary-high' } }) })));
+  expect(screen.queryByRole('button', { name: /Label schemes/ })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /New benchmark/ }));
+  expect(within(screen.getByRole('dialog')).getByText(/All matching states are included automatically/)).toBeInTheDocument();
 });
 
 test('updating the selected benchmark reloads results even though the analysis ID is unchanged', async () => {

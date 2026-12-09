@@ -1,3 +1,4 @@
+import { updateStateLabels } from '../api/projects';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import Loader from '../components/common/Loader';
@@ -976,12 +977,13 @@ export default function SystemDetailPage({ section = 'system' }) {
     }
   };
 
-  const handleAddState = async ({ name, file, copyFrom, residShift }) => {
+  const handleAddState = async ({ name, file, copyFrom, residShift, labels = [] }) => {
     setActionError(null);
     setAddingState(true);
     try {
       const payload = new FormData();
       payload.append('name', name);
+      payload.append('labels', JSON.stringify(labels));
       if (file) payload.append('pdb', file);
       if (copyFrom) payload.append('source_state_id', copyFrom);
       const parsedShift = Number.parseInt(String(residShift ?? '').trim(), 10);
@@ -1297,6 +1299,8 @@ export default function SystemDetailPage({ section = 'system' }) {
             <>
           <ReferenceStructurePanel projectId={projectId} systemId={systemId} system={system} onChanged={refreshSystem} />
           <SystemDetailMacroPanel
+            labelCatalog={system.label_catalog || []}
+            handleSaveLabels={async (stateId, labels) => { await updateStateLabels(projectId, systemId, stateId, labels); await refreshSystem(); }}
             referenceBased={Boolean(system.reference_pdb_file)}
             states={states}
             systemStatus={system.status}

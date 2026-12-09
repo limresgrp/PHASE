@@ -22,6 +22,33 @@ This repository contains:
   - Static reporters (information imbalance, per-residue signals).
   - Potts sampling + replica exchange / SA-QUBO.
 
+## State Labels
+
+In **System → States**, expand the state details and use **Edit state labels**.
+Each state can have several manually created labels, for example `Antagonist` and
+`ZMA`. Labels can also be added in the new-state dialog; press **Add label** or
+Enter for each tag, then save/create the state.
+
+Label Candidate Discovery and Experimental Structure Benchmark select two labels
+and automatically include every matching state. Extra tags do not affect the
+grouping. States with both selected labels must be corrected or explicitly
+excluded; they cannot be counted twice. Unsupported/missing source structures
+are reported, never silently skipped. Benchmarks require single-frame states.
+Saved results retain the submitted label snapshot; edit tags and rerun/update to
+change an analysis cohort. Old schemes are not automatically converted to tags.
+
+The console offers **Edit state labels**, and prompts for labels when adding a
+state. The direct CLI replaces all labels on one state:
+
+```bash
+python -m phase.scripts.offline_system --root "$PHASE_DATA_ROOT" set-labels \
+  --project-id PROJECT --system-id SYSTEM --state-id STATE \
+  --label Antagonist --label ZMA
+```
+
+Omit both `--label` arguments to clear the state's labels. This changes annotations
+only, without rebuilding descriptors or assigning clusters.
+
 ## Metadata Layout
 
 Metadata is stored alongside the artifact it describes (system, clusters, models, samples).

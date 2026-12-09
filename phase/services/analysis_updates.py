@@ -46,8 +46,16 @@ def coverage_for_analysis(metadata, states, samples):
         included = {sid for sid, entries in by_state.items() if any(s['sample_id'] in selected for s in entries)}
         included.update(str(s['state_id']) for s in metadata.get('samples', [])
                         if s.get('state_id') and s.get('sample_id') in selected)
+    eligible_tag_ids = None
+    snapshot = metadata.get('label_scheme_snapshot') or {}
+    if kind == 'experimental_structure_benchmark' and snapshot.get('source') == 'state_labels':
+        from types import SimpleNamespace
+        from phase.services.state_labels import resolve_pair
+        eligible_tag_ids = set(resolve_pair(SimpleNamespace(states=states), snapshot['categories'], snapshot.get('overlap_policy', 'error'))['state_ids'])
     missing = []
     for sid, state in sorted(states.items(), key=lambda item: item[1].name.casefold()):
+        if eligible_tag_ids is not None and sid not in eligible_tag_ids:
+            continue
         frames = int(getattr(state, 'n_frames', 0) or 0)
         if sid in included or (kind == 'experimental_structure_benchmark' and frames > 1):
             continue
@@ -168,6 +176,12 @@ def _compute_update(store, project, system, cluster, kind, identifier, state_ids
         params = deepcopy(metadata['parameters'])
         params.update(state_ids=list(dict.fromkeys(metadata['state_ids'] + state_ids)),
                       label_scheme=deepcopy(metadata['label_scheme_snapshot']), name=metadata.get('name'))
+        snapshot = metadata['label_scheme_snapshot']
+        if snapshot.get('source') == 'state_labels':
+            # Updating explicitly re-resolves the entire current tagged cohort.
+            from phase.services.state_labels import resolve_pair
+            current = resolve_pair(store.get_system(project, system), snapshot['categories'], snapshot.get('overlap_policy', 'error'))
+            params.update(state_ids=current['state_ids'], label_scheme=current)
         if params.get('hotspots_mode') == 'ensemble':
             from phase.potts.hotspots import suggested_references
             samples = store.list_samples(project, system, cluster)

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Download } from 'lucide-react';
 import { AlignmentDetails } from './ReferenceStructurePanel';
+import StateLabelsEditor from './StateLabelsEditor';
 
 export function StateCard({
   state,
@@ -11,6 +12,8 @@ export function StateCard({
   uploading,
   progress,
   processing,
+  labelCatalog,
+  onSaveLabels,
 }) {
   const [file, setFile] = useState(null);
   const [sliceSpec, setSliceSpec] = useState(state?.slice_spec || '');
@@ -45,6 +48,7 @@ export function StateCard({
         </button>
       </div>
 
+      {onSaveLabels && <StateLabelsEditor state={state} catalog={labelCatalog} onSave={onSaveLabels} />}
       <dl className="space-y-1 text-sm text-gray-300">
         <div className="flex justify-between">
           <dt>Trajectory</dt>
