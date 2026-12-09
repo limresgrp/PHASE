@@ -24,3 +24,16 @@ def energy_coverage(labels, edges):
             "edge_observed_mask": edge_observed,
             "observed_node_counts": observed.sum(axis=1),
             "observed_edge_counts": edge_observed.sum(axis=1)}
+
+
+def common_sample_support(paths, loader, n_nodes, require_nonempty=True):
+    """Use all usable frames, before display/random subsampling, to freeze support."""
+    common = np.ones(n_nodes, dtype=bool)
+    for path in paths:
+        labels = np.asarray(loader(path))
+        if labels.ndim != 2 or labels.shape[1] != n_nodes or not len(labels):
+            raise ValueError(f'Cannot determine common support from sample {path}.')
+        common &= (labels != MISSING_LABEL).all(axis=0)
+    if require_nonempty and not common.any():
+        raise ValueError('Selected samples have no common observed residues. Choose a smaller cohort.')
+    return common

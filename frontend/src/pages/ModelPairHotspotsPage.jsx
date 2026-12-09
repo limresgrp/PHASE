@@ -1,3 +1,4 @@
+import CommonSupportButton from '../components/common/CommonSupportButton';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { CircleHelp, Info, Plus, Trash2, X } from 'lucide-react';
@@ -49,7 +50,7 @@ export default function ModelPairHotspotsPage() {
   const [batchIds, setBatchIds] = useState([]);
   const [modelReferences, setModelReferences] = useState({});
   const [revision, setRevision] = useState(0);
-  const [form, setForm] = useState({ mode: 'ensemble', model_a_id: '', model_b_id: '', reference_a: [], reference_b: [], sample_ids: [], block_length: 50, bootstrap: 200, seed: 0 });
+  const [form, setForm] = useState({ support_mode: 'common_support', mode: 'ensemble', model_a_id: '', model_b_id: '', reference_a: [], reference_b: [], sample_ids: [], block_length: 50, bootstrap: 200, seed: 0 });
   const [tab, setTab] = useState('table');
   const [metric, setMetric] = useState('separation');
   const [view, setView] = useState('importance');
@@ -175,7 +176,7 @@ export default function ModelPairHotspotsPage() {
 
   return <div className="space-y-4 p-4 text-gray-100">
     <div className="flex flex-wrap items-center justify-between gap-3"><div><h1 className="text-xl font-semibold">Model-pair hotspots</h1><p className="text-sm text-gray-400">Discriminative residues and interactions, not causal mutation predictions.</p></div>
-      <div className="flex gap-2"><button className={input} onClick={() => setHelp(true)}><CircleHelp className="mr-1 inline h-4 w-4" />Help</button><button disabled={!clusterId || !!job} className="rounded bg-blue-700 px-3 py-2 font-semibold text-white disabled:opacity-50" onClick={() => setModal(true)}><Plus className="inline h-4 w-4" /> New analysis</button></div></div>
+      <div className="flex gap-2"><CommonSupportButton projectId={projectId} systemId={systemId} clusterId={clusterId} analysisType={TYPE} analysisId={analysisId} /><button className={input} onClick={() => setHelp(true)}><CircleHelp className="mr-1 inline h-4 w-4" />Help</button><button disabled={!clusterId || !!job} className="rounded bg-blue-700 px-3 py-2 font-semibold text-white disabled:opacity-50" onClick={() => setModal(true)}><Plus className="inline h-4 w-4" /> New analysis</button></div></div>
     <div className="flex gap-2 text-sm"><Link className={input} to={`${base}/sampling/delta_eval?cluster_id=${clusterId}`}>Energies, commitment & frustration</Link><span className="rounded bg-cyan-700 px-3 py-1 text-white">Discriminative hotspots</span></div>
     {error && <p role="alert" className="rounded border border-red-500 p-3 text-red-400">{error}</p>}
     {(job || jobStatus) && <section className={panel}><p>{jobStatus?.meta?.status || jobStatus?.status || 'Queued'} {jobStatus?.meta?.progress ?? 0}%</p><progress className="w-full" value={jobStatus?.meta?.progress || 0} max="100" /></section>}
@@ -214,6 +215,7 @@ export default function ModelPairHotspotsPage() {
       <div className="flex justify-between"><h2 className="text-lg font-semibold">New discriminative hotspot analysis</h2><button type="button" aria-label="Close new analysis" onClick={() => setModal(false)}><X /></button></div>
       {error && <p role="alert" className="text-red-400">{error}</p>}
       <p className="text-sm text-gray-400">Full or combined models only; not raw delta patches. Endpoint suggestions must be checked. Select independent held-out MD references where possible.</p>
+      <label className="block">Scoring support<select aria-label="Scoring support" className={`${input} w-full`} value={form.support_mode} onChange={(e) => update('support_mode', e.target.value)}><option value="common_support">Common support across references and selected states</option><option value="raw">Raw per-sample support (coverage can differ)</option></select></label>
       <label className="block">Method<select className={`${input} w-full`} value={form.mode} onChange={(e) => update('mode', e.target.value)}><option value="ensemble">Ensemble-supported discrimination + parameter contrast</option><option value="parameter">Parameter contrast only (no references)</option></select></label>
       <ModelPairBatchOptions models={context.models} enabled={batchEnabled} onEnabled={setBatchEnabled} ids={batchIds} onIds={setBatchIds}
         references={form.mode === 'ensemble' ? modelReferences : undefined} samples={referenceOptions} onReferences={(id, refs) => setModelReferences((prev) => ({ ...prev, [id]: refs }))} />

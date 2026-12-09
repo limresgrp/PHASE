@@ -45,3 +45,16 @@ test('mutations are included by default and can be filtered out and restored wit
   await waitFor(() => expect(client.requestJSON).toHaveBeenCalledWith(expect.stringContaining('mutation_policy=include')));
   expect(client.requestJSON.mock.calls.every(([, options]) => options?.method !== 'POST')).toBe(true);
 });
+
+test('offers deletion of individual comparative reports with confirmation', async () => {
+  const confirm = jest.spyOn(window, 'confirm').mockReturnValue(true);
+  projects.deleteClusterAnalysis.mockResolvedValue({});
+  projects.fetchSystem.mockResolvedValue({ metastable_clusters: [{ cluster_id: 'c', path: 'cluster.npz', name: 'Cluster' }] });
+  projects.fetchClusterAnalyses.mockResolvedValue({ analyses: [{ analysis_id: 'saved', name: 'Saved report' }] });
+  client.requestJSON.mockImplementation((url) => Promise.resolve(url.includes('/context') ? choices : { metadata: { name: 'Saved report' } }));
+  render(<MemoryRouter initialEntries={['/projects/p/systems/s/sampling/comparative_report?cluster_id=c']} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><Routes><Route path="/projects/:projectId/systems/:systemId/sampling/comparative_report" element={<ComparativeReportPage />} /></Routes></MemoryRouter>);
+  const remove = await screen.findByRole('button', { name: /Delete report/ });
+  fireEvent.click(remove);
+  await waitFor(() => expect(projects.deleteClusterAnalysis).toHaveBeenCalledWith('p', 's', 'c', 'comparative_structural_report', expect.any(String)));
+  confirm.mockRestore();
+});

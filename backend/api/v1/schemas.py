@@ -3,7 +3,7 @@ Pydantic Schemas for API request/response models.
 """
 
 from pydantic import BaseModel
-from typing import Any, Dict, Optional, List, Union, Tuple
+from typing import Any, Dict, Optional, List, Union, Tuple, Literal
 
 class AnalysisPaths(BaseModel):
     """Input model for file paths."""
@@ -224,6 +224,7 @@ class DeltaCommitmentJobRequest(BaseModel):
 
 
 class EndpointFrustrationJobRequest(BaseModel):
+    support_mode: Literal["common_support", "raw"] = "common_support"
     project_id: str
     system_id: str
     cluster_id: str
@@ -237,6 +238,7 @@ class EndpointFrustrationJobRequest(BaseModel):
 
 
 class DeltaEnergyJobRequest(BaseModel):
+    support_mode: Literal["common_support", "raw"] = "common_support"
     project_id: str
     system_id: str
     cluster_id: str

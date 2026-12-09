@@ -41,3 +41,19 @@ def test_new_legacy_state_saves_manual_tags(store, monkeypatch):
         state = next(s for s in response.json()['states'].values() if s['name'] == 'New PDB')
         assert state['labels'] == ['Antagonist', 'ZMA']
         assert response.json()['label_catalog'] == ['Antagonist', 'ZMA']
+
+
+def test_delete_catalog_label_cascades_to_states(store, monkeypatch):
+    from phase.services.state_labels import save_labels
+    save_labels(store, 'p', 's', 'a', ['Agonist / full', 'NECA'])
+    save_labels(store, 'p', 's', 'b', ['Agonist / full'])
+    monkeypatch.setattr(routes, 'project_store', store)
+    app = fastapi.FastAPI(); app.include_router(routes.router)
+    with TestClient(app) as client:
+        response = client.request('DELETE', BASE + '/labels', json={'name': 'Agonist / full'})
+        assert response.status_code == 200, response.text
+        assert response.json()['label_catalog'] == ['NECA']
+        assert response.json()['states']['a']['labels'] == ['NECA']
+        assert response.json()['states']['b']['labels'] == []
+        assert client.request('DELETE', BASE + '/labels', json={'name': 'missing'}).status_code == 404
+        assert client.request('DELETE', BASE + '/labels', json={'name': ' '}).status_code == 400

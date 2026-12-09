@@ -9,7 +9,7 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
-from phase.services.state_labels import save_labels, normalize_labels
+from phase.services.state_labels import save_labels, normalize_labels, delete_label
 
 from backend.api.v1.analysis_cleanup import (
     cleanup_results_for_samples,
@@ -55,6 +55,17 @@ async def list_state_labels(project_id: str, system_id: str):
 async def create_state_label(project_id: str, system_id: str, payload: CreateLabelRequest):
     try:
         system = await run_in_threadpool(save_labels, project_store, project_id, system_id, create_label=payload.name)
+        return serialize_system(system)
+    except FileNotFoundError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.delete('/projects/{project_id}/systems/{system_id}/labels')
+async def delete_state_label(project_id: str, system_id: str, payload: CreateLabelRequest):
+    try:
+        system = await run_in_threadpool(delete_label, project_store, project_id, system_id, payload.name)
         return serialize_system(system)
     except FileNotFoundError as exc:
         raise HTTPException(404, str(exc)) from exc

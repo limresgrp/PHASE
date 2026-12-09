@@ -155,3 +155,15 @@ def test_state_tags_select_all_members_and_freeze_submission(client):
     store.states['s0'].n_frames = 2
     response = http.post(BASE + '/analyses', json=body)
     assert response.status_code == 400 and 'multi-frame' in response.text
+
+
+def test_explicit_cohort_subset_keeps_one_state_per_label(client):
+    http, queued, store = client
+    for i, state in enumerate(store.states.values()):
+        state.labels = ['A' if i % 2 == 0 else 'B']
+    body = request(); body.pop('label_scheme'); body.pop('state_ids')
+    body.update(state_label_pair=['A', 'B'], state_subset=['s0', 's1'])
+    result = http.post(BASE + '/analyses', json=body)
+    assert result.status_code == 200, result.text
+    assert queued[0][1]['args'][2]['state_ids'] == ['s0', 's1']
+    assert http.post(BASE + '/analyses', json={**body, 'state_subset': ['s0']}).status_code == 400

@@ -817,3 +817,7 @@ export function updateStateLabels(projectId, systemId, stateId, labels) {
 export function createSystemLabel(projectId, systemId, name) {
   return requestJSON(`/projects/${encodeURIComponent(projectId)}/systems/${encodeURIComponent(systemId)}/labels`, { method: 'POST', body: { name } });
 }
+
+export function deleteSystemLabel(projectId, systemId, name) {
+  return requestJSON(`/projects/${encodeURIComponent(projectId)}/systems/${encodeURIComponent(systemId)}/labels`, { method: 'DELETE', body: { name } });
+}

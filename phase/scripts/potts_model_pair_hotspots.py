@@ -21,6 +21,7 @@ def main(argv=None):
     parser.add_argument('--block-length', type=int, default=50, help='Contiguous assigned frames per bootstrap block')
     parser.add_argument('--bootstrap', type=int, default=200, help='Replicates; 0 disables uncertainty, otherwise >=50')
     parser.add_argument('--seed', type=int, default=0)
+    parser.add_argument('--support-mode', choices=['common_support', 'raw'], default='common_support')
     parser.add_argument('--progress', action='store_true')
     args = vars(parser.parse_args(argv))
     from phase.potts.model_pairs import model_pairs, run_model_pairs

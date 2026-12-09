@@ -143,7 +143,9 @@ def suggested_references(model, samples):
 
 def run_hotspot_analysis(project_id, system_id, cluster_id, *, store, model_a_id, model_b_id,
                          mode="ensemble", reference_a=None, reference_b=None, sample_ids=None,
-                         block_length=50, bootstrap=200, seed=0, progress_callback=None, output_directory=None):
+                         block_length=50, bootstrap=200, seed=0, progress_callback=None, output_directory=None, support_mode="common_support"):
+    if support_mode not in ("common_support", "raw"):
+        raise ValueError("Choose common_support or raw support.")
     if mode not in ("parameter", "ensemble") or model_a_id == model_b_id:
         raise ValueError("Select different endpoint models and parameter or ensemble mode.")
     if not isinstance(block_length, int) or block_length < 1:
@@ -193,6 +195,26 @@ def run_hotspot_analysis(project_id, system_id, cluster_id, *, store, model_a_id
     selected = list(dict.fromkeys((refs_a + refs_b + (sample_ids or [])) if mode == "ensemble" else []))
     if mode == "ensemble" and (not refs_a or not refs_b or set(refs_a) & set(refs_b)):
         raise ValueError("Select nonempty, disjoint A and B reference MD samples explicitly (inference can be ambiguous).")
+    from phase.potts.masking import common_sample_support
+    common_nodes = np.ones(n, dtype=bool)
+    if selected:
+        def sample_path(identifier):
+            entry = samples[identifier]
+            rel = (entry.get('paths') or {}).get('summary_npz') or entry.get('path')
+            path = store.resolve_path(project_id, system_id, rel)
+            return path if path.exists() else cluster_dir / rel
+        def usable(path):
+            sample = load_sample_npz(path)
+            keep = ~np.any(sample.labels == -1, axis=1)
+            if sample.invalid_mask is not None:
+                keep &= ~np.asarray(sample.invalid_mask, bool)
+            return sample.labels[keep]
+        common_nodes = common_sample_support([sample_path(sid) for sid in selected], usable, n, require_nonempty=support_mode == 'common_support')
+    common_edges = common_nodes[arrays['edges']].all(axis=1)
+    arrays.update(common_node_mask=common_nodes, common_edge_mask=common_edges)
+    if support_mode == 'common_support':
+        arrays['node_parameter_rms'][~common_nodes] = np.nan
+        arrays['edge_parameter_rms'][~common_edges] = np.nan
     stats, sample_meta, seen_frames = {}, [], {}
     means_by_sample, counts_by_sample = {}, {}
     for i, identifier in enumerate(selected):
@@ -241,6 +263,11 @@ def run_hotspot_analysis(project_id, system_id, cluster_id, *, store, model_a_id
             # Preference-only ensembles need a mean, not bootstrap blocks. In
             # particular, random SA source-frame IDs must not create T x E blocks.
             stats[identifier] = block_statistics(delta, sample.labels[keep], block_length=max(1, int(keep.sum())))
+        if support_mode == 'common_support':
+            sums, counts = stats[identifier]
+            terms = np.r_[common_nodes, common_edges]
+            sums[:, ~terms] = 0
+            counts[:, ~terms] = 0
         sums, counts = stats[identifier]
         totals = counts.sum(axis=0)
         means_by_sample[identifier] = np.divide(sums.sum(axis=0), totals, out=np.full(len(totals), np.nan), where=totals > 0)
@@ -270,9 +297,10 @@ def run_hotspot_analysis(project_id, system_id, cluster_id, *, store, model_a_id
     published = cluster_dir / "analyses" / ANALYSIS_TYPE / identifier
     destination = Path(output_directory) if output_directory is not None else published
     metadata = {"analysis_id": identifier, "analysis_type": ANALYSIS_TYPE, "version": 1,
-                "created_at": datetime.now(timezone.utc).isoformat(), "cluster_id": cluster_id,
+                "created_at": datetime.now(timezone.utc).isoformat(), "cluster_id": cluster_id, "support_mode": support_mode,
                 "model_a_id": model_a_id, "model_b_id": model_b_id, "model_ids": [model_a_id, model_b_id], "models": provenance,
                 "name": f"{provenance[0]['name']} / {provenance[1]['name']}", "mode": mode,
+                "common_residue_keys": [keys[i] for i in np.flatnonzero(common_nodes)],
                 "reference_sample_ids_a": refs_a if mode == "ensemble" else [], "reference_sample_ids_b": refs_b if mode == "ensemble" else [],
                 "sample_ids": selected, "samples": sample_meta, "gauge": "zero_sum", "edge_basis": "union",
                 "weighting": "equal_trajectory", "block_length": block_length, "bootstrap": bootstrap, "seed": seed,

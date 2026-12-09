@@ -2623,6 +2623,7 @@ def run_endpoint_frustration_job(
 
         save_progress("Computing commitment and frustration summaries...", 20)
         out = upsert_endpoint_frustration_analysis(
+            support_mode=params.get("support_mode", "common_support"),
             project_id=project_id,
             system_id=system_id,
             cluster_id=cluster_id,
@@ -2756,6 +2757,7 @@ def run_delta_energy_job(
 
         save_progress("Computing delta-energy distributions...", 20)
         out = upsert_delta_energy_analysis(
+            support_mode=params.get("support_mode", "common_support"),
             project_id=project_id,
             system_id=system_id,
             cluster_id=cluster_id,

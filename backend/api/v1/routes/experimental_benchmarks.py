@@ -13,7 +13,7 @@ import tempfile
 
 from backend.api.v1.common import project_store, get_queue
 from phase.services.analysis_annotations import list_schemes, save_scheme, delete_scheme, get_scheme, validate_scheme
-from phase.services.state_labels import resolve_pair
+from phase.services.state_labels import resolve_pair, restrict_label_cohort
 from phase.analysis.experimental_benchmark import ANALYSIS_TYPE, benchmark_context, project_benchmark
 
 router = APIRouter(prefix='/projects/{project_id}/systems/{system_id}/experimental-benchmarks')
@@ -43,6 +43,7 @@ class BenchmarkRequest(BaseModel):
     state_ids: list[str] = Field(default_factory=list)
     state_label_pair: list[str] | None = Field(default=None, min_length=2, max_length=2)
     overlap_policy: Literal['error', 'exclude'] = 'error'
+    state_subset: list[str] | None = None
     contrasts: list[Contrast] = Field(min_length=1)
     scheme_id: str | None = None
     label_scheme: SchemeRequest | None = None
@@ -108,6 +109,7 @@ async def submit(project_id: str, system_id: str, payload: BenchmarkRequest, que
         if payload.scheme_id or payload.label_scheme:
             raise HTTPException(400, 'Choose state labels, not a per-analysis scheme.')
         tag_snapshot = await call(lambda: resolve_pair(project_store.get_system(project_id, system_id), payload.state_label_pair, payload.overlap_policy))
+        tag_snapshot = await call(restrict_label_cohort, tag_snapshot, payload.state_subset)
         if state_ids and set(state_ids) != set(tag_snapshot['state_ids']):
             raise HTTPException(400, 'Label comparisons include all matching states automatically.')
         state_ids = tag_snapshot['state_ids']

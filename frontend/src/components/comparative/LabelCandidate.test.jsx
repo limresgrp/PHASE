@@ -38,12 +38,13 @@ test('setup uses persisted axes and saved labels, reports counts, and submits no
 
 test('ranking is paged and mutation filtering only reloads results; details retain actual identities', async () => {
   requestJSON.mockImplementation((url) => Promise.resolve(url.includes('/network?') ? { terms: [term], total: 1, residue_keys: ['res_2'], mutations: {}, identity_available: {} } : url.includes('/term?') ? { term, residue_keys: ['res_2'], axis_effects: [{ axis: 0, rank_biserial: 1 }], values: [{ state_id: 's0', name: 'PDB0', label: 'A', value: 2, identities: [{ actual_name: 'ALA', target_identity: 'A:88', mutated: true }] }] } : { terms: [term], total: 100, offset: 0, limit: 50 }));
-  render(<LabelCandidateResults report={report} endpoint="/analyses/id" clusterId="c" projectId="p" systemId="s" system={{}} />);
+  render(<LabelCandidateResults report={report} endpoint="/analyses/id" clusterId="c" projectId="p" systemId="s" system={{ states: { s0: { labels: ['A', 'Ligand'] } } }} />);
   await screen.findByRole('button', { name: 'THR_2' });
   fireEvent.click(screen.getByRole('checkbox', { name: /Hide terms touching sequence mismatches/ }));
   await waitFor(() => expect(requestJSON).toHaveBeenCalledWith(expect.stringContaining('exclude_mutations=true')));
   fireEvent.click(await screen.findByRole('button', { name: 'THR_2' }));
   await screen.findByText(/ALA A:88/);
+  expect(screen.getAllByTestId('candidate-plot').some((plot) => plot.textContent.includes('All state labels: A, Ligand'))).toBe(true);
   fireEvent.click(screen.getByRole('button', { name: '3D' }));
   expect(await screen.findByTestId('candidate-structure')).toHaveTextContent('Association does not establish causality');
   expect(requestJSON.mock.calls.every(([, options]) => options?.method !== 'POST')).toBe(true);

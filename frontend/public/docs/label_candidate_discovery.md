@@ -452,3 +452,18 @@ Predictive checks are disabled for the four-structure neutral group. Fab structu
 - [SciPy permutation-test conventions](https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.permutation_test.html): exact enumeration and conservative randomized p-values.
 - [Scikit-learn leakage guidance](https://scikit-learn.org/stable/common_pitfalls.html): fit scaling/selection on training data, not the held-out test set.
 - [Grouped validation](https://scikit-learn.org/stable/modules/cross_validation.html): related observations must remain together when evaluating generalization.
+
+Use the trash button next to a label in **System → Labels** to delete it.
+After confirmation it is removed from every assigned state as well. Saved
+analysis snapshots are unchanged; rerun/update analyses to change their cohort.
+
+## State Labels in Result Views
+
+State tooltips and information tables show **All state labels**, including tags
+not used for the selected comparison (for example the ligand name). When current
+System metadata are available, these are the state's current tags; saved full-tag
+snapshots are a fallback. An empty tag list is shown as None, and unavailable
+historical tags as Not recorded. **Analysis group** remains the frozen category
+used for colors and statistics. Changing display annotations does not recompute
+scores, change group membership, or modify saved results. Existing analyses need
+not be rerun just to display additional current tags.

@@ -1,8 +1,8 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import SystemLabelsPanel from './SystemLabelsPanel';
-import { createSystemLabel } from '../../api/projects';
+import { createSystemLabel, deleteSystemLabel } from '../../api/projects';
 
-jest.mock('../../api/projects', () => ({ createSystemLabel: jest.fn() }));
+jest.mock('../../api/projects', () => ({ createSystemLabel: jest.fn(), deleteSystemLabel: jest.fn() }));
 beforeEach(() => { jest.clearAllMocks(); });
 
 test('creates catalog labels separately and displays assignment counts', async () => {
@@ -27,4 +27,26 @@ test('blocks duplicate labels and reports creation errors without losing text', 
   fireEvent.click(screen.getByRole('button', { name: 'Create label' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Permission denied');
   expect(screen.getByLabelText('New label')).toHaveValue('ZMA');
+});
+
+
+test('deletes a label after confirming cascading removal, then refreshes state assignments', async () => {
+  const confirm = jest.spyOn(window, 'confirm').mockReturnValue(true);
+  deleteSystemLabel.mockResolvedValue({});
+  const refresh = jest.fn().mockResolvedValue({});
+  render(<SystemLabelsPanel projectId="p" systemId="s" catalog={['Antagonist']} states={[{ name: 'State A', labels: ['Antagonist'] }]} onChanged={refresh} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Delete label Antagonist' }));
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining('removed from 1 state(s)'));
+  await waitFor(() => expect(deleteSystemLabel).toHaveBeenCalledWith('p', 's', 'Antagonist'));
+  expect(await screen.findByRole('status')).toHaveTextContent('deleted and removed');
+  expect(refresh).toHaveBeenCalledTimes(1);
+  confirm.mockRestore();
+});
+
+test('cancelled deletion leaves labels untouched', () => {
+  const confirm = jest.spyOn(window, 'confirm').mockReturnValue(false);
+  render(<SystemLabelsPanel catalog={['Unused']} onChanged={jest.fn()} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Delete label Unused' }));
+  expect(deleteSystemLabel).not.toHaveBeenCalled();
+  confirm.mockRestore();
 });

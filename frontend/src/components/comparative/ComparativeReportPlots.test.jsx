@@ -27,7 +27,7 @@ test('matrix hover and click preserve row-first, column-second order, including 
   render(<GlobalComparison report={report} onPair={onPair} />);
   const plots = screen.getAllByTestId('plot');
   const matrix = JSON.parse(plots[1].textContent).data[0];
-  expect(matrix.customdata[2][0]).toEqual(['5G53', '8GNG', 3, 1]);
+  expect(matrix.customdata[2][0]).toEqual(['5G53', '8GNG', 3, 1, 'Not recorded', 'Not recorded']);
   expect(matrix.z[2][0]).toBe(-2);
   expect(matrix.text[2][0]).toContain('8GNG more like INzma, relative to 5G53');
   expect(matrix.text[0][2]).toContain('5G53 more like FANG, relative to 8GNG');

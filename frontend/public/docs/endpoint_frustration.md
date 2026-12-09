@@ -1,5 +1,49 @@
 # Endpoint Frustration Analysis
 
+## Frozen Common Support and Cross Receptor Comparisons
+
+New analyses use **common support** by default: a residue must have a usable
+aligned categorical observation in every selected state and every usable frame
+of its assigned sample. Interactions require both endpoints on that same fixed
+support. Random frame subsampling does not expand support. This is not a
+pair-specific intersection, and changing which curves are visible cannot change it.
+Choose **Raw** explicitly to use each sample's own observed terms; differing
+coverage can then affect scores and interpretation.
+
+Click **Inspect common support** on an existing analysis to open the complete
+residue inventory, excluded residues and interaction counts. The popup checks
+all saved residue selections in that cluster (such as PIF and Extracellular),
+reports how many selected residues are covered, and lists those excluded.
+Known substitutions in saved structure-identity snapshots are marked separately.
+The inspector concerns the stored support, not an unsaved display-only projection.
+
+**Alignment is not chemical identity.** An aligned Beta2AR residue can be observed
+but differ from the A2A reference amino acid. Common support alone neither removes
+such substitutions nor validates applying an A2A Potts Hamiltonian to Beta2AR.
+Inspect the saved mapping, mutations and descriptor compatibility. The Comparative
+Report's mismatch-exclusion view is a separate display projection. Missing or
+unusable descriptors must be masked, never treated as observed zeros.
+
+To investigate different supports, create separate analyses with different input
+cohorts. Model-pair runs use their selected samples; Comparative Reports use their
+selected states. Structure Benchmark additionally offers **Advanced: restrict the
+analyzed cohort** within its selected label pair (at least one state per label).
+Each analysis freezes its own common support.
+
+Automatic updates suggest only new states that preserve every residue in the
+saved support. Extra available residues are fine; missing any previously scored
+residue makes the state incompatible with that update. Unknown support must be
+built/assigned first. A smaller intersection requires a **new analysis**, not an
+automatic update of an existing result. Compact assignment/support metadata are
+used where available; legacy artifacts may require reading assignment masks.
+
+Existing model-pair analyses are not silently changed. Rerun older delta-energy,
+commitment/frustration or hotspot analyses to persist the new shared-support
+masks; the UI identifies legacy per-sample support. Old benchmark/report results
+with saved support masks remain inspectable. Saved selections and old results
+are not rewritten by inspection.
+
+
 This analysis compares one or more clustered trajectories against a fixed pair of endpoint Potts models:
 
 - `model A`

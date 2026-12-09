@@ -80,6 +80,30 @@ def save_labels(store, project, system_id, state_id=None, labels=None, create_la
     return system
 
 
+def delete_label(store, project, system_id, name):
+    """Remove a catalog label and all assignments without editing saved analyses."""
+    label = normalize_labels([name])[0].casefold()
+    directory = store._system_dir(project, system_id)
+    with _lock(directory):
+        system = store.get_system(project, system_id)
+        if not any(tag.casefold() == label for tag in system.label_catalog):
+            raise FileNotFoundError(f'Label {name!r} does not exist.')
+        registry = _read(directory)
+        registry['labels'] = [tag for tag in system.label_catalog if tag.casefold() != label]
+        registry['revision'] = registry.get('revision', 0) + 1
+        for entry in registry.get('states', {}).values():
+            entry['labels'] = [tag for tag in entry['labels'] if tag.casefold() != label]
+        # Snapshot every state, including empty assignments, so a stale job cannot
+        # restore the removed tag from an older state metadata object.
+        for sid, state in system.states.items():
+            state.labels = [tag for tag in state.labels if tag.casefold() != label]
+            registry.setdefault('states', {})[sid] = dict(labels=state.labels, created_at=state.created_at)
+        _write_json(directory / FILENAME, registry)
+        apply_state_labels(system, directory)
+        store.save_system(system)
+    return system
+
+
 def resolve_pair(system, pair, overlap_policy='error'):
     pair = normalize_labels(pair)
     if len(pair) != 2 or overlap_policy not in ('error', 'exclude'):
@@ -107,3 +131,16 @@ def resolve_pair(system, pair, overlap_policy='error'):
     return dict(name=f'{a} vs {b}', kind='categorical', categories=[a, b], labels={sid: selected[sid] for sid in ids},
         state_ids=ids, state_labels={sid: list(getattr(system.states[sid], 'labels', [])) for sid in ids},
         excluded_overlap_ids=overlap, overlap_policy=overlap_policy, source='state_labels')
+
+
+def restrict_label_cohort(snapshot, state_ids):
+    """Explicit opt-in subset; normal tag comparisons still include every member."""
+    if state_ids is None:
+        return snapshot
+    if not state_ids or len(set(state_ids)) != len(state_ids) or not set(state_ids) <= set(snapshot['state_ids']):
+        raise ValueError('Choose a nonempty subset of states matching the selected labels.')
+    if any(not any(snapshot['labels'][sid] == tag for sid in state_ids) for tag in snapshot['categories']):
+        raise ValueError('The restricted cohort must retain at least one state per label.')
+    return {**snapshot, 'matching_state_ids': snapshot.get('matching_state_ids', snapshot['state_ids']),
+            'state_ids': list(state_ids), 'labels': {sid: snapshot['labels'][sid] for sid in state_ids},
+            'state_labels': {sid: snapshot['state_labels'][sid] for sid in state_ids}}

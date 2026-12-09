@@ -25,6 +25,7 @@ def _build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--keep-invalid", action="store_true", help="Keep invalid frames instead of dropping them.")
     ap.add_argument("--top-k-edges", type=int, default=2000)
     ap.add_argument("--workers", type=int, default=0, help="Parallel workers for local analysis (0=auto).")
+    ap.add_argument("--support-mode", choices=["common_support", "raw"], default="common_support")
     ap.add_argument("--progress", action="store_true", help="Show a local progress bar while processing samples.")
     return ap
 
@@ -67,6 +68,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         out = upsert_endpoint_frustration_analysis(
+            support_mode=args.support_mode,
             project_id=str(args.project_id),
             system_id=str(args.system_id),
             cluster_id=str(args.cluster_id),

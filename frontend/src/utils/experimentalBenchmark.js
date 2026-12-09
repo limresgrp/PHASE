@@ -1,3 +1,4 @@
+import { labelsText, plotText } from './stateLabels';
 export const benchmarkNumber = (value) => value === null || value === undefined ? NaN : Number(value);
 
 export function axisPairs(count) {
@@ -21,9 +22,9 @@ export function benchmarkTraces(result, xAxis, yAxis, variant = 'common') {
     }).filter(({ x, y }) => x && y && x.label === category && Number.isFinite(benchmarkNumber(x[`${variant}_rank`])) && Number.isFinite(benchmarkNumber(y[`${variant}_rank`])));
     return { type: 'scatter', mode: 'markers', name: category || 'Unlabelled',
       x: points.map((p) => p.x[`${variant}_rank`]), y: points.map((p) => p.y[`${variant}_rank`]),
-      customdata: points.map(({ state, x, y }) => [state.name, category || 'Unlabelled', x.raw_score, x.common_score, x.raw_rank, x.common_rank, x.observed_nodes, x.observed_edges, y.raw_score, y.common_score, y.raw_rank, y.common_rank, y.observed_nodes, y.observed_edges, state.state_id]),
+      customdata: points.map(({ state, x, y }) => [state.name, category || 'Unlabelled', x.raw_score, x.common_score, x.raw_rank, x.common_rank, x.observed_nodes, x.observed_edges, y.raw_score, y.common_score, y.raw_rank, y.common_rank, y.observed_nodes, y.observed_edges, state.state_id, plotText(labelsText(state.labels))]),
       marker: { color: category === null ? '#6b7280' : palette[i % palette.length], symbol: symbols[i % symbols.length], size: 12, line: { color: '#ffffff', width: 1 } },
-      hovertemplate: '<b>%{customdata[0]}</b> (%{customdata[14]})<br>User label: %{customdata[1]}<br>X raw/common: %{customdata[2]:.4f} / %{customdata[3]:.4f}<br>X ranks raw/common: %{customdata[4]:.3f} / %{customdata[5]:.3f}<br>X observed nodes/edges: %{customdata[6]} / %{customdata[7]}<br>Y raw/common: %{customdata[8]:.4f} / %{customdata[9]:.4f}<br>Y ranks raw/common: %{customdata[10]:.3f} / %{customdata[11]:.3f}<br>Y observed nodes/edges: %{customdata[12]} / %{customdata[13]}<extra></extra>',
+      hovertemplate: '<b>%{customdata[0]}</b> (%{customdata[14]})<br>Analysis group: %{customdata[1]}<br>All state labels: %{customdata[15]}<br>X raw/common: %{customdata[2]:.4f} / %{customdata[3]:.4f}<br>X ranks raw/common: %{customdata[4]:.3f} / %{customdata[5]:.3f}<br>X observed nodes/edges: %{customdata[6]} / %{customdata[7]}<br>Y raw/common: %{customdata[8]:.4f} / %{customdata[9]:.4f}<br>Y ranks raw/common: %{customdata[10]:.3f} / %{customdata[11]:.3f}<br>Y observed nodes/edges: %{customdata[12]} / %{customdata[13]}<extra></extra>',
     };
   }).filter((trace) => trace.x.length);
 }

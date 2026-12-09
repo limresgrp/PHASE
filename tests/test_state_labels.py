@@ -105,3 +105,35 @@ def test_candidate_console_uses_all_tagged_members_without_manual_per_state_labe
     assert config['state_label_pair'] == ['A', 'B']
     assert config['state_label_snapshot']['state_ids'] == [f's{i}' for i in range(6)]
     assert 'labels' not in config and 'scheme_id' not in config
+
+
+def test_delete_label_removes_all_assignments_and_survives_stale_saves(store):
+    from phase.services.state_labels import delete_label
+    save_labels(store, 'p', 's', 'a', ['Antagonist', 'ZMA'])
+    save_labels(store, 'p', 's', 'b', ['Antagonist'])
+    stale = deepcopy(store.get_system('p', 's'))
+    snapshot = deepcopy(stale.states['a'].labels)
+    result = delete_label(store, 'p', 's', 'ANTAGONIST')
+    assert result.label_catalog == ['ZMA']
+    assert result.states['a'].labels == ['ZMA']
+    assert result.states['b'].labels == []
+    assert result.states['c'].labels == []
+    store.save_system(stale)
+    reloaded = store.get_system('p', 's')
+    assert reloaded.label_catalog == ['ZMA']
+    assert reloaded.states['a'].labels == ['ZMA']
+    assert reloaded.states['b'].labels == []
+    assert snapshot == ['Antagonist', 'ZMA']
+    with pytest.raises(FileNotFoundError):
+        delete_label(store, 'p', 's', 'Antagonist')
+    delete_label(store, 'p', 's', 'ZMA')
+    assert store.get_system('p', 's').label_catalog == []
+
+
+def test_delete_unused_label_and_allow_explicit_recreation(store):
+    from phase.services.state_labels import delete_label
+    save_labels(store, 'p', 's', create_label='Unused')
+    delete_label(store, 'p', 's', 'Unused')
+    assert store.get_system('p', 's').label_catalog == []
+    save_labels(store, 'p', 's', create_label='Unused')
+    assert store.get_system('p', 's').label_catalog == ['Unused']

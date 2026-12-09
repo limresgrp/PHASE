@@ -2423,6 +2423,9 @@ def _endpoint_frustration_sample_worker(payload: dict[str, Any]) -> dict[str, An
         md_label_mode=md_label_mode,
         drop_invalid=drop_invalid,
     )
+    if payload.get('common_node_mask') is not None:
+        labels = labels.copy()
+        labels[:, ~np.asarray(payload['common_node_mask'], bool)] = MISSING_LABEL
     if labels.ndim != 2 or labels.size == 0:
         raise ValueError(f"Sample labels are empty: {sample_id}")
     if int(labels.shape[1]) != n_residues:
@@ -2578,6 +2581,25 @@ def _endpoint_frustration_sample_worker(payload: dict[str, Any]) -> dict[str, An
     }
 
 
+def _support_keys(cluster_dir, n):
+    with np.load(cluster_dir / 'cluster.npz', allow_pickle=False) as data:
+        keys = data['residue_keys'].astype(str)
+    if len(keys) != n:
+        raise ValueError('Cluster residue keys do not match model size.')
+    return keys
+
+
+def _attach_common_support(payloads, n_nodes, support_mode):
+    from phase.potts.masking import common_sample_support
+    common = common_sample_support([p['sample_path'] for p in payloads],
+        lambda path: _endpoint_load_labels(sample_path=Path(path), md_label_mode=payloads[0]['md_label_mode'],
+                                         drop_invalid=payloads[0]['drop_invalid'])[0], n_nodes, require_nonempty=support_mode == 'common_support')
+    if support_mode == 'common_support':
+        for payload in payloads:
+            payload['common_node_mask'] = common.tolist()
+    return common
+
+
 def upsert_endpoint_frustration_analysis(
     *,
     project_id: str,
@@ -2592,6 +2614,7 @@ def upsert_endpoint_frustration_analysis(
     n_workers: int | None = None,
     progress_callback: Callable[[str, int, int], None] | None = None,
     output_directory: Path | None = None,
+    support_mode: str = "common_support",
 ) -> dict[str, Any]:
     """
     Store interpretable endpoint-local analysis for a fixed (A,B) model pair.
@@ -2604,6 +2627,8 @@ def upsert_endpoint_frustration_analysis(
     Per-sample framewise frustration arrays are written under:
       clusters/<cluster_id>/analyses/endpoint_frustration/<analysis_id>/samples/<sample_id>.npz
     """
+    if support_mode not in ('common_support', 'raw'):
+        raise ValueError('Choose common_support or raw support.')
     md_label_mode = (md_label_mode or "assigned").strip().lower()
     if md_label_mode not in {"assigned", "halo"}:
         raise ValueError("md_label_mode must be 'assigned' or 'halo'.")
@@ -2680,6 +2705,8 @@ def upsert_endpoint_frustration_analysis(
     key = json.dumps(
         {
             "analysis_type": "endpoint_frustration",
+            "support_mode": support_mode,
+            "support_sample_ids": sorted(set(map(str, sample_ids))),
             "model_a_id": model_a_id or model_a_path,
             "model_b_id": model_b_id or model_b_path,
             "md_label_mode": md_label_mode,
@@ -2700,19 +2727,10 @@ def upsert_endpoint_frustration_analysis(
     framewise_root = analysis_dir / "samples"
     framewise_root.mkdir(parents=True, exist_ok=True)
 
-    existing_sample_ids: list[str] = []
-    if npz_path.exists():
-        try:
-            with np.load(npz_path, allow_pickle=False) as data:
-                if "sample_ids" in data:
-                    existing_sample_ids = [str(x) for x in np.asarray(data["sample_ids"], dtype=str).tolist()]
-        except Exception:
-            existing_sample_ids = []
-
     requested = [str(s).strip() for s in sample_ids if str(s).strip()]
     seen: set[str] = set()
     merged: list[str] = []
-    for sid in existing_sample_ids + requested:
+    for sid in requested:
         if not sid or sid in seen:
             continue
         seen.add(sid)
@@ -2795,6 +2813,16 @@ def upsert_endpoint_frustration_analysis(
             }
         )
 
+    common_node_mask = _attach_common_support(payloads, n_residues, support_mode)
+    if support_mode == 'common_support':
+        common_edges = common_node_mask[np.asarray(edges, int).reshape(-1, 2)].all(axis=1)
+        d_residue[~common_node_mask] = np.nan
+        d_edge[~common_edges] = np.nan
+        top_edge_indices = np.lexsort((-np.nan_to_num(d_edge, nan=-np.inf), ~common_edges))[:top_k_e].astype(int)
+        selected_edges = [edges[i] for i in top_edge_indices]
+        for payload in payloads:
+            payload['selected_edges'] = [list(edge) for edge in selected_edges]
+            payload['top_edge_indices'] = top_edge_indices.tolist()
     if n_workers is None or int(n_workers) <= 0:
         workers_used = max(1, min(int(os.cpu_count() or 1), max(1, len(payloads))))
     else:
@@ -2890,6 +2918,9 @@ def upsert_endpoint_frustration_analysis(
 
     np.savez_compressed(
         npz_path,
+        common_node_mask=common_node_mask,
+        common_edge_mask=common_node_mask[np.asarray(edges, int).reshape(-1, 2)].all(axis=1),
+        residue_keys=_support_keys(cluster_dir, n_residues),
         analysis_format_version=np.asarray([2], dtype=np.int32),
         sample_framewise_available=np.asarray([1], dtype=np.int32),
         framewise_default_start=np.asarray([0], dtype=np.int32),
@@ -2956,11 +2987,13 @@ def upsert_endpoint_frustration_analysis(
         except Exception:
             created_at = now
 
-    residue_rank = np.argsort(d_residue)[::-1][: min(10, n_residues)].astype(int).tolist()
+    residue_rank = [int(i) for i in np.argsort(np.nan_to_num(d_residue, nan=-np.inf))[::-1] if np.isfinite(d_residue[i])][:10]
     frustration_rank = np.argsort(np.nanmean(frustration_node_sym_mean, axis=0))[::-1][: min(10, n_residues)].astype(int).tolist()
     meta = {
         "analysis_id": analysis_id,
         "analysis_type": "endpoint_frustration",
+        "common_residue_keys": _support_keys(cluster_dir, len(common_node_mask))[common_node_mask].tolist(),
+        "support_mode": support_mode,
         "analysis_format_version": 2,
         "created_at": created_at,
         "updated_at": now,
@@ -3073,6 +3106,9 @@ def _delta_energy_sample_worker(payload: dict[str, Any]) -> dict[str, Any]:
         md_label_mode=md_label_mode,
         drop_invalid=drop_invalid,
     )
+    if payload.get('common_node_mask') is not None:
+        labels = labels.copy()
+        labels[:, ~np.asarray(payload['common_node_mask'], bool)] = MISSING_LABEL
     if labels.ndim != 2 or labels.size == 0:
         raise ValueError(f"Sample labels are empty: {sample_id}")
     if int(labels.shape[1]) != n_residues:
@@ -3161,7 +3197,10 @@ def upsert_delta_energy_analysis(
     n_workers: int | None = None,
     progress_callback: Callable[[str, int, int], None] | None = None,
     output_directory: Path | None = None,
+    support_mode: str = "common_support",
 ) -> dict[str, Any]:
+    if support_mode not in ('common_support', 'raw'):
+        raise ValueError('Choose common_support or raw support.')
     md_label_mode = (md_label_mode or "assigned").strip().lower()
     if md_label_mode not in {"assigned", "halo"}:
         raise ValueError("md_label_mode must be 'assigned' or 'halo'.")
@@ -3270,6 +3309,7 @@ def upsert_delta_energy_analysis(
     key = json.dumps(
         {
             "analysis_type": "delta_energy",
+            "support_mode": support_mode,
             "model_a_id": model_a_id or model_a_path,
             "model_b_id": model_b_id or model_b_path,
             "sample_ids": resolved_requested,
@@ -3319,6 +3359,7 @@ def upsert_delta_energy_analysis(
             }
         )
 
+    common_node_mask = _attach_common_support(payloads, len(model_a.h), support_mode)
     workers_used = max(1, min(int(n_workers or os.cpu_count() or 1), len(payloads)))
     out_rows = _run_delta_energy_batch(
         payloads,
@@ -3406,6 +3447,8 @@ def upsert_delta_energy_analysis(
 
     np.savez_compressed(
         npz_path,
+        common_node_mask=common_node_mask,
+        common_edge_mask=common_node_mask[np.asarray(edge_index).reshape(-1, 2)].all(axis=1),
         analysis_format_version=np.asarray([1], dtype=np.int32),
         sample_ids=np.asarray(resolved_requested, dtype=str),
         requested_sample_refs=np.asarray(requested, dtype=str),
@@ -3431,6 +3474,8 @@ def upsert_delta_energy_analysis(
     meta = {
         "analysis_id": analysis_id,
         "analysis_type": "delta_energy",
+        "common_residue_keys": _support_keys(cluster_dir, len(common_node_mask))[common_node_mask].tolist(),
+        "support_mode": support_mode,
         "analysis_format_version": 1,
         "created_at": now,
         "updated_at": now,
@@ -3635,7 +3680,7 @@ def upsert_delta_commitment_analysis(
     # Keep deterministic ordering: existing first, then new in request order.
     seen = set()
     merged: list[str] = []
-    for sid in existing_sample_ids + requested:
+    for sid in requested:
         if not sid or sid in seen:
             continue
         seen.add(sid)
@@ -4246,7 +4291,7 @@ def upsert_delta_js_analysis(
     requested = [str(s).strip() for s in sample_ids if str(s).strip()]
     seen: set[str] = set()
     merged: list[str] = []
-    for sid in existing_sample_ids + requested:
+    for sid in requested:
         if not sid or sid in seen:
             continue
         seen.add(sid)

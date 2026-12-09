@@ -1,3 +1,4 @@
+import { nullableNumber } from '../utils/nullableNumber';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { CircleHelp, RefreshCw } from 'lucide-react';
@@ -804,7 +805,7 @@ export default function DeltaCommitment3DPage() {
   }, [analysisData, commitmentSampleIds, sampleCatalogById]);
   const commitmentFrameCounts = useMemo(() => {
     const raw = Array.isArray(analysisData?.data?.sample_frame_counts) ? analysisData.data.sample_frame_counts : [];
-    return raw.map((v) => Number(v));
+    return raw.map(nullableNumber);
   }, [analysisData]);
   const missingMdCommitmentSamples = useMemo(() => {
     const samples = Array.isArray(selectedCluster?.samples) ? selectedCluster.samples : [];
@@ -836,7 +837,7 @@ export default function DeltaCommitment3DPage() {
   );
   const dhTable = useMemo(() => (Array.isArray(analysisData?.data?.dh) ? analysisData.data.dh : null), [analysisData]);
   const pNode = useMemo(() => (Array.isArray(analysisData?.data?.p_node) ? analysisData.data.p_node : null), [analysisData]);
-  const kList = useMemo(() => (Array.isArray(analysisData?.data?.K_list) ? analysisData.data.K_list.map((v) => Number(v)) : null), [analysisData]);
+  const kList = useMemo(() => (Array.isArray(analysisData?.data?.K_list) ? analysisData.data.K_list.map(nullableNumber) : null), [analysisData]);
   const qEdgeMatrix = useMemo(() => (Array.isArray(analysisData?.data?.q_edge) ? analysisData.data.q_edge : null), [analysisData]);
   const frustrationEdgeSymMean = useMemo(
     () => (Array.isArray(analysisData?.data?.frustration_edge_sym_mean) ? analysisData.data.frustration_edge_sym_mean : null),
@@ -911,7 +912,7 @@ export default function DeltaCommitment3DPage() {
 
   const selectedSampleFrameCount = useMemo(() => {
     const raw = commitmentFrameCounts?.[commitmentRowIndex];
-    return Number.isFinite(raw) ? Math.max(0, Number(raw)) : 0;
+    return Number.isFinite(raw) ? Math.max(0, nullableNumber(raw)) : 0;
   }, [commitmentFrameCounts, commitmentRowIndex]);
 
   const frustrationReferenceIdxs = useMemo(() => {
@@ -940,7 +941,7 @@ export default function DeltaCommitment3DPage() {
     const thresholds = new Array(N);
     const alphas = new Array(N);
     for (let i = 0; i < N; i += 1) {
-      const dhRow = (Array.isArray(dhTable[i]) ? dhTable[i] : []).map((v) => Number(v));
+      const dhRow = (Array.isArray(dhTable[i]) ? dhTable[i] : []).map(nullableNumber);
       const Ki = kList && Number.isFinite(kList[i]) ? Math.max(0, Math.min(Kmax, Math.floor(kList[i]))) : dhRow.length;
       if (dhRow.length < Ki || Ki <= 0) {
         thresholds[i] = 0;
@@ -999,7 +1000,7 @@ export default function DeltaCommitment3DPage() {
       const row = matrix?.[ridx];
       if (!Array.isArray(row)) continue;
       for (let i = 0; i < Math.min(n, row.length); i += 1) {
-        const v = Number(row[i]);
+        const v = nullableNumber(row[i]);
         if (!Number.isFinite(v)) continue;
         out[i] += v;
         counts[i] += 1;
@@ -1018,7 +1019,7 @@ export default function DeltaCommitment3DPage() {
       const row = matrix?.[ridx];
       if (!Array.isArray(row)) continue;
       for (let i = 0; i < Math.min(n, row.length); i += 1) {
-        const v = Number(row[i]);
+        const v = nullableNumber(row[i]);
         if (!Number.isFinite(v)) continue;
         out[i] += v;
         counts[i] += 1;
@@ -1028,7 +1029,7 @@ export default function DeltaCommitment3DPage() {
   }, [frustrationChannel, frustrationEdgePolMean, frustrationEdgeSymMean, frustrationReferenceIdxs]);
 
   const currentFrameIndices = useMemo(
-    () => (Array.isArray(frameWindow?.slice?.frame_indices) ? frameWindow.slice.frame_indices.map((v) => Number(v)) : []),
+    () => (Array.isArray(frameWindow?.slice?.frame_indices) ? frameWindow.slice.frame_indices.map(nullableNumber) : []),
     [frameWindow]
   );
   const currentFrustrationNodeRow = useMemo(() => {
@@ -1036,7 +1037,7 @@ export default function DeltaCommitment3DPage() {
     const rows = frustrationChannel === 'pol' ? node?.pol : node?.sym;
     if (!Array.isArray(rows) || !rows.length) return null;
     const idx = Math.max(0, Math.min(Number(selectedFrameOffset) || 0, rows.length - 1));
-    return Array.isArray(rows[idx]) ? rows[idx].map((v) => Number(v)) : null;
+    return Array.isArray(rows[idx]) ? rows[idx].map(nullableNumber) : null;
   }, [frameWindow, frustrationChannel, selectedFrameOffset]);
 
   const qRowValues = useMemo(() => {
@@ -1045,7 +1046,7 @@ export default function DeltaCommitment3DPage() {
       const rawRow =
         (Array.isArray(currentFrustrationNodeRow) && currentFrustrationNodeRow.length
           ? currentFrustrationNodeRow
-          : (Array.isArray(matrix) && Array.isArray(matrix[commitmentRowIndex]) ? matrix[commitmentRowIndex].map((v) => Number(v)) : null));
+          : (Array.isArray(matrix) && Array.isArray(matrix[commitmentRowIndex]) ? matrix[commitmentRowIndex].map(nullableNumber) : null));
       if (!Array.isArray(rawRow) || !rawRow.length) return null;
       const centered = frustrationDisplayMode === 'centered' && Array.isArray(frustrationReferenceNodeMean) && frustrationReferenceNodeMean.length;
       const base = centered
@@ -1053,7 +1054,7 @@ export default function DeltaCommitment3DPage() {
             const ref = Number(frustrationReferenceNodeMean[idx]);
             return Number.isFinite(v) && Number.isFinite(ref) ? v - ref : v;
           })
-        : rawRow.map((v) => Number(v));
+        : rawRow.map(nullableNumber);
       if (frustrationChannel === 'pol' || centered) {
         const finite = base.filter((v) => Number.isFinite(v));
         const maxAbs = finite.length ? Math.max(...finite.map((v) => Math.abs(v))) : 1;
@@ -1073,7 +1074,7 @@ export default function DeltaCommitment3DPage() {
     const N = residueLabels.length;
     const baseQ = () => {
       const q = new Array(N);
-      for (let i = 0; i < N; i += 1) q[i] = Number(row[i]);
+      for (let i = 0; i < N; i += 1) q[i] = nullableNumber(row[i]);
       return q;
     };
     if (commitmentMode === 'prob') return baseQ();
@@ -1090,6 +1091,7 @@ export default function DeltaCommitment3DPage() {
       const { thresholds, alphas, eps } = centeredCalib;
       const q = new Array(N);
       for (let i = 0; i < N; i += 1) {
+        if (!Number.isFinite(nullableNumber(row[i]))) { q[i] = NaN; continue; }
         const dhRow = dhTable?.[i];
         const prow = pNode?.[commitmentRowIndex]?.[i];
         const Ki = kList && Number.isFinite(kList[i]) ? Math.max(0, Math.min(Kmax, Math.floor(kList[i]))) : Kmax;
@@ -1116,6 +1118,7 @@ export default function DeltaCommitment3DPage() {
     if (commitmentMode === 'mu_sigmoid') {
       const mu = new Array(N);
       for (let i = 0; i < N; i += 1) {
+        if (!Number.isFinite(nullableNumber(row[i]))) { mu[i] = NaN; continue; }
         const dhRow = dhTable?.[i];
         const prow = pNode?.[commitmentRowIndex]?.[i];
         const Ki = kList && Number.isFinite(kList[i]) ? Math.max(0, Math.min(Kmax, Math.floor(kList[i]))) : Kmax;
@@ -1187,7 +1190,7 @@ export default function DeltaCommitment3DPage() {
     }
 
     if (!qEdgeMatrix || !Array.isArray(qEdgeMatrix[commitmentRowIndex])) return null;
-    const row = qEdgeMatrix[commitmentRowIndex].map((v) => Number(v));
+    const row = qEdgeMatrix[commitmentRowIndex].map(nullableNumber);
     if (commitmentMode !== 'centered') return row;
     if (!centeredEdgeRefIdxs.length) return row;
 
@@ -1324,7 +1327,7 @@ export default function DeltaCommitment3DPage() {
         if (cancelled) return;
         setFrameWindow(payload);
         const requested = pendingFrameRef.current;
-        const indices = Array.isArray(payload?.slice?.frame_indices) ? payload.slice.frame_indices.map((v) => Number(v)) : [];
+        const indices = Array.isArray(payload?.slice?.frame_indices) ? payload.slice.frame_indices.map(nullableNumber) : [];
         if (Number.isInteger(requested) && indices.length) {
           const idx = indices.indexOf(requested);
           setSelectedFrameOffset(idx >= 0 ? idx : 0);
@@ -1382,7 +1385,7 @@ export default function DeltaCommitment3DPage() {
     const strength = clamp(Number(edgeSmoothStrength), 0, 1);
     if (strength <= 0) return qRowValues;
 
-    const rowQe = qEdgeRowValues.map((v) => Number(v));
+    const rowQe = qEdgeRowValues.map(nullableNumber);
     const sumW = new Array(N).fill(0);
     const sumWD = new Array(N).fill(0);
 
@@ -1409,7 +1412,8 @@ export default function DeltaCommitment3DPage() {
 
     const mixed = new Array(N);
     for (let i = 0; i < N; i += 1) {
-      const qi = clamp01(Number(qRowValues[i]));
+      if (!Number.isFinite(nullableNumber(qRowValues[i]))) { mixed[i] = NaN; continue; }
+      const qi = clamp01(nullableNumber(qRowValues[i]));
       const di = qi - 0.5;
       const de = sumW[i] > 0 ? sumWD[i] / sumW[i] : 0;
       const dMix = (1 - strength) * di + strength * de;

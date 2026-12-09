@@ -1,3 +1,5 @@
+import { nullableNumber } from '../utils/nullableNumber';
+import CommonSupportButton from '../components/common/CommonSupportButton';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { CircleHelp, Play, RefreshCw, Trash2 } from 'lucide-react';
@@ -90,11 +92,11 @@ function parseSearchClusterId(search) {
 function blendResidueMetric(values, edgeValues, topEdgeIndices, edges, dEdge, alpha) {
   if (!Array.isArray(values) || !values.length) return [];
   if (!Array.isArray(edgeValues) || !edgeValues.length || !Array.isArray(topEdgeIndices) || !Array.isArray(edges)) {
-    return values.map((v) => Number(v));
+    return values.map(nullableNumber);
   }
   const nResidues = values.length;
   const strength = clamp01(Number(alpha));
-  if (strength <= 0) return values.map((v) => Number(v));
+  if (strength <= 0) return values.map(nullableNumber);
   const sumW = new Array(nResidues).fill(0);
   const sumWV = new Array(nResidues).fill(0);
   for (let col = 0; col < topEdgeIndices.length && col < edgeValues.length; col += 1) {
@@ -114,7 +116,7 @@ function blendResidueMetric(values, edgeValues, topEdgeIndices, edges, dEdge, al
     sumWV[s] += w * v;
   }
   return values.map((raw, idx) => {
-    const base = Number(raw);
+    const base = nullableNumber(raw);
     if (!Number.isFinite(base)) return NaN;
     const edgeMean = sumW[idx] > 0 ? sumWV[idx] / sumW[idx] : base;
     return (1 - strength) * base + strength * edgeMean;
@@ -122,7 +124,7 @@ function blendResidueMetric(values, edgeValues, topEdgeIndices, edges, dEdge, al
 }
 
 function metricScale(values, centered = false) {
-  const finite = (values || []).map(Number).filter((v) => Number.isFinite(v));
+  const finite = (values || []).map(nullableNumber).filter((v) => Number.isFinite(v));
   if (!finite.length) return centered ? 0.5 : 1;
   const maxAbs = Math.max(...finite.map((v) => Math.abs(v)));
   const maxVal = Math.max(...finite);
@@ -130,7 +132,7 @@ function metricScale(values, centered = false) {
 }
 
 function metricMinMax(values) {
-  const finite = (values || []).map(Number).filter((v) => Number.isFinite(v));
+  const finite = (values || []).map(nullableNumber).filter((v) => Number.isFinite(v));
   if (!finite.length) return { min: 0, max: 1 };
   return { min: Math.min(...finite), max: Math.max(...finite) };
 }
@@ -183,8 +185,8 @@ function buildRegionalDeltaEnergyPlot(regionalMap, series, selectedIds) {
     const id = String(rawId);
     if (!selected.has(id)) return;
     const entry = seriesById.get(id) || {};
-    const x = (regionalMap.x_values?.[index] || []).map(Number).filter(Number.isFinite);
-    const y = (regionalMap.y_values?.[index] || []).map(Number).filter(Number.isFinite);
+    const x = (regionalMap.x_values?.[index] || []).map(nullableNumber).filter(Number.isFinite);
+    const y = (regionalMap.y_values?.[index] || []).map(nullableNumber).filter(Number.isFinite);
     const count = Math.min(x.length, y.length);
     if (!count) return;
     const pairedX = x.slice(0, count);
@@ -308,6 +310,7 @@ export default function DeltaEvalPage() {
   const [deltaEnergySeriesStyles, setDeltaEnergySeriesStyles] = useState({});
   const [energyColorSets, setEnergyColorSets] = useState([]);
   const [energyColorSetupId, setEnergyColorSetupId] = useState('');
+  const [supportMode, setSupportMode] = useState('common_support');
   const [activeTab, setActiveTab] = useState('delta_energy');
   const [runPanelOpen, setRunPanelOpen] = useState(false);
   const [deltaEnergySeed, setDeltaEnergySeed] = useState(0);
@@ -667,6 +670,7 @@ export default function DeltaEvalPage() {
         model_a_id: modelAId,
         model_b_id: modelBId,
         sample_ids: selectedSampleIds,
+        support_mode: supportMode,
         md_label_mode: mdLabelMode,
         keep_invalid: keepInvalid,
       };
@@ -708,7 +712,7 @@ export default function DeltaEvalPage() {
     modelBId,
     batchEnabled, batchIds, deltaModels,
     selectedSampleIds,
-    mdLabelMode,
+    mdLabelMode, supportMode,
     keepInvalid,
     sampleFrameModes,
     sampleFrameLimits,
@@ -771,7 +775,7 @@ export default function DeltaEvalPage() {
     [referenceSampleIds, sampleIndexById]
   );
   const topEdgeIndices = useMemo(
-    () => (Array.isArray(analysisData?.data?.top_edge_indices) ? analysisData.data.top_edge_indices.map((v) => Number(v)) : []),
+    () => (Array.isArray(analysisData?.data?.top_edge_indices) ? analysisData.data.top_edge_indices.map(nullableNumber) : []),
     [analysisData]
   );
   const edgesAll = useMemo(() => (Array.isArray(analysisData?.data?.edges) ? analysisData.data.edges : []), [analysisData]);
@@ -780,14 +784,14 @@ export default function DeltaEvalPage() {
   const commitmentResidue = useMemo(() => {
     if (!Number.isInteger(selectedSampleIndex)) return [];
     const matrix = Array.isArray(analysisData?.data?.q_residue_all) ? analysisData.data.q_residue_all : [];
-    const row = Array.isArray(matrix[selectedSampleIndex]) ? matrix[selectedSampleIndex].map((v) => Number(v)) : [];
+    const row = Array.isArray(matrix[selectedSampleIndex]) ? matrix[selectedSampleIndex].map(nullableNumber) : [];
     return commitmentCentered ? row.map((v) => (Number.isFinite(v) ? v - 0.5 : NaN)) : row;
   }, [analysisData, selectedSampleIndex, commitmentCentered]);
 
   const commitmentEdge = useMemo(() => {
     if (!Number.isInteger(selectedSampleIndex)) return [];
     const matrix = Array.isArray(analysisData?.data?.q_edge) ? analysisData.data.q_edge : [];
-    const row = Array.isArray(matrix[selectedSampleIndex]) ? matrix[selectedSampleIndex].map((v) => Number(v)) : [];
+    const row = Array.isArray(matrix[selectedSampleIndex]) ? matrix[selectedSampleIndex].map(nullableNumber) : [];
     return commitmentCentered ? row.map((v) => (Number.isFinite(v) ? v - 0.5 : NaN)) : row;
   }, [analysisData, selectedSampleIndex, commitmentCentered]);
 
@@ -795,7 +799,7 @@ export default function DeltaEvalPage() {
     if (!Number.isInteger(selectedSampleIndex)) return [];
     const key = frustrationChannel === 'pol' ? 'frustration_node_pol_mean' : 'frustration_node_sym_mean';
     const matrix = Array.isArray(analysisData?.data?.[key]) ? analysisData.data[key] : [];
-    const row = Array.isArray(matrix[selectedSampleIndex]) ? matrix[selectedSampleIndex].map((v) => Number(v)) : [];
+    const row = Array.isArray(matrix[selectedSampleIndex]) ? matrix[selectedSampleIndex].map(nullableNumber) : [];
     if (frustrationDisplayMode !== 'centered' || !frustrationReferenceIdxs.length) return row;
     const ref = new Array(row.length).fill(0);
     const counts = new Array(row.length).fill(0);
@@ -803,7 +807,7 @@ export default function DeltaEvalPage() {
       const refRow = Array.isArray(matrix[ridx]) ? matrix[ridx] : null;
       if (!refRow) continue;
       for (let i = 0; i < Math.min(row.length, refRow.length); i += 1) {
-        const v = Number(refRow[i]);
+        const v = nullableNumber(refRow[i]);
         if (!Number.isFinite(v)) continue;
         ref[i] += v;
         counts[i] += 1;
@@ -819,7 +823,7 @@ export default function DeltaEvalPage() {
     if (!Number.isInteger(selectedSampleIndex)) return [];
     const key = frustrationChannel === 'pol' ? 'frustration_edge_pol_mean' : 'frustration_edge_sym_mean';
     const matrix = Array.isArray(analysisData?.data?.[key]) ? analysisData.data[key] : [];
-    const row = Array.isArray(matrix[selectedSampleIndex]) ? matrix[selectedSampleIndex].map((v) => Number(v)) : [];
+    const row = Array.isArray(matrix[selectedSampleIndex]) ? matrix[selectedSampleIndex].map(nullableNumber) : [];
     if (frustrationDisplayMode !== 'centered' || !frustrationReferenceIdxs.length) return row;
     const ref = new Array(row.length).fill(0);
     const counts = new Array(row.length).fill(0);
@@ -827,7 +831,7 @@ export default function DeltaEvalPage() {
       const refRow = Array.isArray(matrix[ridx]) ? matrix[ridx] : null;
       if (!refRow) continue;
       for (let i = 0; i < Math.min(row.length, refRow.length); i += 1) {
-        const v = Number(refRow[i]);
+        const v = nullableNumber(refRow[i]);
         if (!Number.isFinite(v)) continue;
         ref[i] += v;
         counts[i] += 1;
@@ -888,7 +892,7 @@ export default function DeltaEvalPage() {
   }, [frustrationEdgeRaw, frustrationChannel, frustrationDisplayMode]);
 
   const edgeLabels = useMemo(
-    () => topEdgeIndices.map((raw) => edgeLabel(edgesAll[Number(raw)], residueLabels) || `edge_${raw}`),
+    () => topEdgeIndices.map((raw) => edgeLabel(edgesAll[nullableNumber(raw)], residueLabels) || `edge_${raw}`),
     [topEdgeIndices, edgesAll, residueLabels]
   );
 
@@ -959,7 +963,7 @@ export default function DeltaEvalPage() {
 
   const deltaEnergySeries = useMemo(() => {
     const bins = Array.isArray(analysisData?.data?.delta_energy_bins)
-      ? analysisData.data.delta_energy_bins.map(Number)
+      ? analysisData.data.delta_energy_bins.map(nullableNumber)
       : [];
     const hist = Array.isArray(analysisData?.data?.delta_energy_hist) ? analysisData.data.delta_energy_hist : [];
     if (bins.length < 2 || !hist.length) return [];
@@ -973,7 +977,7 @@ export default function DeltaEvalPage() {
         kind: sampleTypes[idx] || 'sample',
         type: sampleTypes[idx] || 'sample',
         bins,
-        density: Array.isArray(row) ? row.map(Number) : [],
+        density: Array.isArray(row) ? row.map(nullableNumber) : [],
         values: Number(analysisData?.data?.sample_frame_counts?.[idx]) === 1
           && analysisData?.data?.delta_energy_mean?.[idx] != null
           && Number.isFinite(Number(analysisData.data.delta_energy_mean[idx]))
@@ -1042,6 +1046,7 @@ export default function DeltaEvalPage() {
                   ))}
                 </select>
               </div>
+              <label className="block text-sm">Scoring support<select aria-label="Scoring support" className="block rounded border border-gray-600 bg-gray-900 p-2" value={supportMode} onChange={(e) => setSupportMode(e.target.value)}><option value="common_support">Common residues across all selected samples (default)</option><option value="raw">Raw: each sample's available residues (coverage can differ)</option></select></label>
               {activeTab === 'delta_energy' && <ModelPairBatchOptions models={deltaModels} enabled={batchEnabled} onEnabled={setBatchEnabled} ids={batchIds} onIds={setBatchIds} />}
               {!(activeTab === 'delta_energy' && batchEnabled) &&
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
@@ -1381,6 +1386,8 @@ export default function DeltaEvalPage() {
 
         <section className="space-y-4">
           <div className="flex flex-wrap gap-2 rounded-lg border border-gray-700 bg-gray-800 p-2">
+            {selectedAnalysisMeta && <span className="text-xs">Support: {selectedAnalysisMeta.support_mode || 'Legacy per-sample support (rerun for common support)'}</span>}
+            <CommonSupportButton projectId={projectId} systemId={systemId} clusterId={selectedClusterId} analysisType={activeAnalysisType} analysisId={selectedAnalysisMeta?.analysis_id} />
             <button className="rounded-md bg-gray-900 px-3 py-2 text-sm text-gray-200 hover:bg-gray-700" onClick={() => navigate(`/projects/${encodeURIComponent(projectId)}/systems/${encodeURIComponent(systemId)}/sampling/model_pair_hotspots${buildSamplingSuffix(selectedClusterId)}`)}>Discriminative hotspots</button>
             {[
               ['delta_energy', 'Delta energy distributions'],

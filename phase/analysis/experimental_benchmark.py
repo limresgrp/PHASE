@@ -483,7 +483,7 @@ def run_experimental_benchmark(project_id, system_id, cluster_id, *, store, stat
                                scheme_id=None, label_scheme=None, state_samples=None,
                                hotspots_mode='parameter', top_k=20, block_length=50, bootstrap=200, seed=0,
                                assign_missing=True, name=None, progress_callback=None, output_directory=None,
-                               state_label_pair=None, state_label_snapshot=None, overlap_policy='error', **options):
+                               state_label_pair=None, state_label_snapshot=None, overlap_policy='error', state_subset=None, **options):
     contrasts = deepcopy(contrasts)
     if hotspots_mode not in ('parameter', 'ensemble') or top_k < 1 or seed < 0 or block_length < 1 or bootstrap < 0 or (0 < bootstrap < 50):
         raise ValueError('Invalid hotspot mode, top-k, seed, block length or bootstrap count (0 or >=50).')
@@ -496,8 +496,9 @@ def run_experimental_benchmark(project_id, system_id, cluster_id, *, store, stat
     options = {**defaults, **options}
     system = store.get_system(project_id, system_id)
     if state_label_pair:
-        from phase.services.state_labels import resolve_pair
+        from phase.services.state_labels import resolve_pair, restrict_label_cohort
         snapshot = state_label_snapshot or resolve_pair(system, state_label_pair, overlap_policy)
+        snapshot = restrict_label_cohort(snapshot, state_subset)
         if state_ids and set(state_ids) != set(snapshot['state_ids']):
             raise ValueError('Include all states with either label; partial membership is not allowed.')
         state_ids = snapshot['state_ids']; scheme_id = None; label_scheme = snapshot
@@ -520,7 +521,7 @@ def run_experimental_benchmark(project_id, system_id, cluster_id, *, store, stat
             scheme['labels'] = dict(label_scheme['labels'])
         scheme.update({k: label_scheme[k] for k in ('scheme_id', 'revision', 'updated_at') if k in label_scheme})
         if label_scheme.get('source') == 'state_labels':
-            scheme.update({k: label_scheme[k] for k in ['state_labels', 'state_ids', 'excluded_overlap_ids', 'overlap_policy', 'source']})
+            scheme.update({k: label_scheme[k] for k in ['state_labels', 'state_ids', 'excluded_overlap_ids', 'overlap_policy', 'source', 'matching_state_ids'] if k in label_scheme})
     # Deleted annotations on unselected states do not invalidate a historical scheme.
     if any(scheme['labels'].get(s) not in scheme['categories'] for s in state_ids if s in scheme['labels']):
         raise ValueError('Invalid label assignment in scheme.')
@@ -656,10 +657,11 @@ def run_experimental_benchmark(project_id, system_id, cluster_id, *, store, stat
     metadata = {'analysis_id': identifier, 'analysis_type': ANALYSIS_TYPE, 'schema_version': 1, 'support_schema_version': 2, 'name': name or 'Experimental structure benchmark',
                 'created_at': datetime.now(timezone.utc).isoformat(), 'cluster_id': cluster_id, 'state_ids': state_ids,
                 'sample_ids': sorted(set(selected_samples.values()) | reference_ids), 'model_ids': list(models),
+                'common_residue_keys': [residue_keys[i] for i in np.flatnonzero(arrays['common_support'][:len(residue_keys)])],
                 'label_scheme_snapshot': scheme, 'models': model_provenance, 'samples': sample_provenance, 'states': state_provenance,
                 'software_version': software_version, 'software_versions': {'phase': software_version, 'numpy': np.__version__, 'scipy': version('scipy')}, 'source_revision': source_revision, 'source_dirty': source_dirty,
                 'analyzer_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
-                'parameters': {'contrasts': contrasts, 'state_samples': selected_samples, 'hotspots_mode': hotspots_mode,
+                'parameters': {'contrasts': contrasts, 'state_subset': state_subset, 'state_samples': selected_samples, 'hotspots_mode': hotspots_mode,
                                'top_k': top_k, 'block_length': block_length, 'bootstrap': bootstrap, 'seed': seed, 'assign_missing': assign_missing, **options},
                 'fingerprint_normalization': {'ddof': 0, 'constant_std_tolerance': 1e-12},
                 'hotspot_support': 'Full model terms (parameter) or reference-MD observations (ensemble); not restricted to static common support.',

@@ -366,6 +366,12 @@ def _build_delta_energy_regional_map(
 
     selected_x, name_x = resolve_region(x_setup_id, "horizontal")
     selected_y, name_y = resolve_region(y_setup_id, "vertical")
+    if meta.get('support_mode') == 'common_support' and 'common_residue_keys' in meta:
+        supported = {i for i, key in enumerate(residue_keys) if key in set(meta['common_residue_keys'])}
+        selected_x &= supported
+        selected_y &= supported
+        if not selected_x or not selected_y:
+            raise HTTPException(400, 'One selected region has no residues in the frozen common support. Inspect common support or choose another region.')
     sample_ids = [str(v) for v in payload.get("sample_ids") or []]
     component_paths = [str(v) for v in payload.get("component_sample_paths") or []]
     if not component_paths:
@@ -448,6 +454,11 @@ def _apply_delta_energy_residue_selection(
     selected = _selected_residue_indices_from_setup(selection_payload, residue_keys)
     if not selected:
         raise HTTPException(status_code=400, detail="Residue selection did not match any residue in this cluster.")
+
+    if meta.get('support_mode') == 'common_support' and 'common_residue_keys' in meta:
+        selected &= {i for i, key in enumerate(residue_keys) if key in set(meta['common_residue_keys'])}
+        if not selected:
+            raise HTTPException(400, 'Selected region has no residues in the frozen common support. This is unavailable, not zero energy.')
 
     sample_ids = [str(v) for v in payload.get("sample_ids") or []]
     sample_labels = [str(v) for v in payload.get("sample_labels") or []]
@@ -3346,3 +3357,10 @@ async def create_lambda_potts_model(
     system_meta.metastable_clusters = clusters
     project_store.save_system(system_meta)
     return {"status": "created", "cluster_id": cluster_id, "model_id": model_id, "path": rel_path, "name": display_name}
+
+
+@router.get('/projects/{project_id}/systems/{system_id}/metastable/clusters/{cluster_id}/analyses/{analysis_type}/{analysis_id}/support')
+async def inspect_analysis_support(project_id: str, system_id: str, cluster_id: str, analysis_type: str, analysis_id: str):
+    from phase.analysis.support_inspection import inspect_support
+    from backend.api.v1.routes.experimental_benchmarks import call
+    return await call(inspect_support, project_store, project_id, system_id, cluster_id, analysis_type, analysis_id)

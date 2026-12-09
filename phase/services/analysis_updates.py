@@ -88,6 +88,7 @@ def list_state_coverage(store, project, system, cluster):
                 metadata, revision = read_source(directory)
                 metadata = {**metadata, 'analysis_type': kind}
                 coverage = coverage_for_analysis(metadata, states, samples)
+                coverage = _preserve_frozen_support(store, project, system, cluster, directory, metadata, coverage, samples)
                 results.append({'analysis_id': directory.name, 'analysis_type': kind,
                                 'source_revision': revision, **coverage})
             except (ValueError, KeyError, TypeError) as exc:
@@ -110,6 +111,7 @@ def prepare_update(store, project, system, cluster, kind, identifier, state_ids,
             raise ValueError('An original sample was deleted. Create a new analysis with valid inputs instead.')
     coverage = coverage_for_analysis({**metadata, 'analysis_type': kind},
         store.get_system(project, system).states, store.list_samples(project, system, cluster))
+    coverage = _preserve_frozen_support(store, project, system, cluster, directory, metadata, coverage, store.list_samples(project, system, cluster))
     candidates = {s['state_id']: s for s in coverage['missing_states'] if s['eligible']}
     if not state_ids or len(set(state_ids)) != len(state_ids) or not set(state_ids) <= set(candidates):
         raise ValueError('Choose distinct, eligible states missing from this analysis.')
@@ -120,11 +122,18 @@ def execute_update(store, project, system, cluster, kind, identifier, state_ids,
     """Build off to the side, then replace the selected result with rollback on error."""
     original, _ = prepare_update(store, project, system, cluster, kind, identifier, state_ids, revision)
     destination = analysis_directory(store, project, system, cluster, kind, identifier)
+    required_keys = set(original.get('common_residue_keys', []))
+    if 'common_residue_keys' not in original:
+        from phase.analysis.support_inspection import read_support
+        keys, _, nodes, _ = read_support(destination)
+        required_keys = {key for key, included in zip(keys, nodes) if included}
     cluster_dir = destination.parents[2]
     with tempfile.TemporaryDirectory(prefix='.analysis-update-', dir=cluster_dir) as temporary:
         staged = Path(temporary) / identifier
         _compute_update(store, project, system, cluster, kind, identifier, state_ids, revision, progress, staged)
         metadata, _ = read_source(staged)
+        if 'common_residue_keys' in metadata and not required_keys <= set(metadata['common_residue_keys']):
+            raise ValueError('Update would remove residues from frozen common support. Create a separate analysis for this cohort.')
         if metadata.get('analysis_id') != identifier or not (staged / 'analysis.npz').is_file():
             raise ValueError('Updated analysis is incomplete or has a different ID.')
         metadata.update(created_at=original.get('created_at') or metadata.get('created_at'),
@@ -181,7 +190,12 @@ def _compute_update(store, project, system, cluster, kind, identifier, state_ids
             # Updating explicitly re-resolves the entire current tagged cohort.
             from phase.services.state_labels import resolve_pair
             current = resolve_pair(store.get_system(project, system), snapshot['categories'], snapshot.get('overlap_policy', 'error'))
-            params.update(state_ids=current['state_ids'], label_scheme=current)
+            wanted = list(dict.fromkeys(metadata['state_ids'] + state_ids))
+            if not set(wanted) <= set(current['state_ids']):
+                raise ValueError('Original states no longer have the selected labels. Run a new benchmark for the changed cohort.')
+            current.update(state_ids=wanted, labels={sid: current['labels'][sid] for sid in wanted},
+                           state_labels={sid: current['state_labels'][sid] for sid in wanted})
+            params.update(state_ids=wanted, label_scheme=current, state_subset=wanted if params.get('state_subset') is not None else None)
         if params.get('hotspots_mode') == 'ensemble':
             from phase.potts.hotspots import suggested_references
             samples = store.list_samples(project, system, cluster)
@@ -210,17 +224,67 @@ def _compute_update(store, project, system, cluster, kind, identifier, state_ids
             model_a_id=metadata['model_a_id'], model_b_id=metadata['model_b_id'], mode=metadata['mode'],
             reference_a=metadata['reference_sample_ids_a'], reference_b=metadata['reference_sample_ids_b'],
             sample_ids=selected, block_length=metadata['block_length'], bootstrap=metadata['bootstrap'],
-            seed=metadata['seed'], progress_callback=progress, output_directory=output_directory)
+            seed=metadata['seed'], support_mode=metadata.get('support_mode', 'raw'), progress_callback=progress, output_directory=output_directory)
 
     from phase.potts.analysis_run import upsert_delta_energy_analysis, upsert_endpoint_frustration_analysis
     params = dict(project_id=project, system_id=system, cluster_id=cluster,
                   model_a_ref=metadata['model_a_id'], model_b_ref=metadata['model_b_id'], sample_ids=selected,
                   md_label_mode=metadata.get('md_label_mode', 'assigned'),
                   drop_invalid=metadata.get('drop_invalid', True), n_workers=1, progress_callback=progress,
-                  output_directory=output_directory)
+                  output_directory=output_directory, support_mode=metadata.get('support_mode', 'raw'))
     if kind == 'delta_energy':
         output = upsert_delta_energy_analysis(**params, frame_limits=metadata.get('frame_limits'),
                                              seed=metadata.get('seed', 0), energy_bins=metadata.get('energy_bins', 80))
     else:
         output = upsert_endpoint_frustration_analysis(**params, top_k_edges=max(1, int(metadata.get('top_k_edges', 2000))))
     return output['metadata']
+
+
+def _preserve_frozen_support(store, project, system, cluster, directory, metadata, coverage, samples):
+    """Only suggest assigned states containing every previously scored residue."""
+    from phase.analysis.support_inspection import read_support
+    import numpy as np
+    if 'common_residue_keys' in metadata:
+        required_keys = set(metadata['common_residue_keys'])
+        keys = None
+    else:
+        try:
+            keys, edges, nodes, pairs = read_support(directory)
+        except (KeyError, ValueError, FileNotFoundError):
+            return {**coverage, 'missing_states': [], 'support_notice': 'Rerun this older analysis to record frozen common support before automatic updates.'}
+        required = nodes.copy()
+        if pairs.any():
+            required[np.unique(edges[pairs])] = True
+        required_keys = {keys[i] for i in np.flatnonzero(required)}
+    compatible = []
+    for row in coverage['missing_states']:
+        if not row.get('sample_id'):
+            state = store.get_system(project, system).states[row['state_id']]
+            if getattr(state, 'descriptor_file', None) and hasattr(state, 'missing_residue_keys') and required_keys <= set(getattr(state, 'residue_keys', [])) - set(state.missing_residue_keys):
+                compatible.append(row)
+            continue
+        sample = next(s for s in samples if s['sample_id'] == row['sample_id'])
+        if sample.get('missing_label') == -2 and 'missing_residue_keys' in sample:
+            if not required_keys.intersection(sample['missing_residue_keys']):
+                compatible.append(row)
+            continue
+        if keys is None:
+            with np.load(directory.parents[2] / 'cluster.npz', allow_pickle=False) as data:
+                keys = data['residue_keys'].astype(str).tolist()
+        rel = (sample.get('paths') or {}).get('summary_npz') or sample.get('path')
+        if not rel:
+            continue
+        path = store.resolve_path(project, system, rel)
+        if not path.is_file():
+            path = directory.parents[2] / rel
+        try:
+            with np.load(path, allow_pickle=False) as data:
+                labels = data['labels']
+                if labels.ndim != 2 or labels.shape[1] != len(keys) or not len(labels):
+                    continue
+                observed = (labels != -2).all(axis=0)
+                if required_keys <= {keys[i] for i in np.flatnonzero(observed)}:
+                    compatible.append(row)
+        except (OSError, ValueError, KeyError):
+            continue
+    return {**coverage, 'missing_states': compatible}

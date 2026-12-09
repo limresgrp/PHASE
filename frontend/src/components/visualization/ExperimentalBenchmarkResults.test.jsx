@@ -74,3 +74,26 @@ test('one global support selector switches fingerprints and statistics as well a
   fireEvent.change(screen.getByLabelText('Score support'), { target: { value: 'common' } });
   expect(screen.queryByText('-0.8500')).not.toBeInTheDocument();
 });
+
+test('state hovers and tables display all live tags while preserving the frozen analysis group', () => {
+  render(<ExperimentalBenchmarkResults result={result} system={{ states: { s: { labels: ['Antagonist', 'ZMA'] }, t: { labels: [] } } }} />);
+  const trace = JSON.parse(screen.getAllByTestId('plot')[0].textContent)[0];
+  expect(trace.customdata[0][1]).toBe('x');
+  expect(trace.customdata[0][15]).toBe('Antagonist, ZMA');
+  expect(trace.customdata[1][15]).toBe('None');
+  expect(trace.hovertemplate).toContain('All state labels');
+  expect(screen.getByRole('columnheader', { name: 'Analysis group' })).toBeInTheDocument();
+  expect(screen.getByRole('columnheader', { name: 'All state labels' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Local fingerprints / PCoA' }));
+  expect(screen.getByTestId('plot')).toHaveTextContent('Antagonist, ZMA');
+});
+
+test('saved complete tags remain available without a current system, and PCoA preserves them', () => {
+  const saved = { ...result, label_scheme: { ...result.label_scheme, state_labels: { s: ['Antagonist', 'ZMA'], t: ['Other'] } },
+    pcoa: { available: true, coordinates: [[0, 1], [1, 0]], positive_eigenvalue_fraction: [1, 0], negative_eigenvalue_fraction: 0 } };
+  render(<ExperimentalBenchmarkResults result={saved} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Local fingerprints / PCoA' }));
+  const trace = JSON.parse(screen.getAllByTestId('plot')[0].textContent)[0];
+  expect(trace.customdata[0][15]).toBe('Antagonist, ZMA');
+  expect(trace.hovertemplate).toContain('All state labels');
+});

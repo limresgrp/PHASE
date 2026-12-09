@@ -1,3 +1,4 @@
+import CommonSupportButton from '../components/common/CommonSupportButton';
 import StateLabelPairSelector, { labelCohort } from '../components/system/StateLabelPairSelector';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import AnalysisStateUpdates from '../components/common/AnalysisStateUpdates';
@@ -13,7 +14,7 @@ const TYPE = 'experimental_structure_benchmark';
 const input = 'rounded border border-gray-700 bg-gray-900 px-2 py-1 text-sm';
 const panel = 'rounded-lg border border-gray-700 bg-gray-800 p-4';
 const empty = { models: [], states: [], md_samples: [], label_schemes: [] };
-const defaults = { state_ids: [], state_samples: {}, contrasts: [], state_label_pair: ['', ''], overlap_policy: 'error', name: '', assign_missing: true,
+const defaults = { state_ids: [], state_samples: {}, contrasts: [], state_label_pair: ['', ''], overlap_policy: 'error', state_subset: null, name: '', assign_missing: true,
   hotspots_mode: 'ensemble', top_k: 20, block_length: 50, bootstrap: 200, seed: 0,
   fingerprint_mode: 'standardized', distance: 'euclidean', positive_label: '', negative_label: '', best_oriented: false,
   bh: true, global_threshold: .15, local_threshold: '' };
@@ -117,7 +118,8 @@ export default function ExperimentalBenchmarkPage() {
     catch (err) { setError(err.message); }
   };
   const changeContrast = (index, key, value) => setForm((prev) => ({ ...prev, contrasts: prev.contrasts.map((c, i) => i === index ? { ...c, [key]: value } : c) }));
-  const cohort = labelCohort(context.states, form.state_label_pair, form.overlap_policy);
+  const allCohort = labelCohort(context.states, form.state_label_pair, form.overlap_policy);
+  const cohort = { ...allCohort, states: form.state_subset === null || form.state_subset === undefined ? allCohort.states : allCohort.states.filter((s) => form.state_subset.includes(s.state_id)) };
   const nonStatic = cohort.states.filter((s) => s.n_frames > 1);
   return <div className="space-y-4 p-4 text-gray-100">
     <div className="flex flex-wrap items-center justify-between gap-3"><div><h1 className="text-xl font-semibold">Experimental Structure Benchmark</h1><p className="text-sm text-gray-400">Compare supplied structures, models and user labels without inferred biological meaning.</p></div><div className="flex flex-wrap gap-2"><button className={input} onClick={() => setHelp(true)}><CircleHelp className="mr-1 inline h-4 w-4" />Help</button><button className="rounded bg-blue-700 px-3 py-2 font-semibold text-white disabled:opacity-50" disabled={!clusterId || !!job} onClick={openNew}><Plus className="inline h-4 w-4" /> New benchmark</button></div></div>
@@ -141,14 +143,15 @@ export default function ExperimentalBenchmarkPage() {
         const url = URL.createObjectURL(new Blob([JSON.stringify(result, null, 2)], { type: 'application/json' }));
         const link = document.createElement('a'); link.href = url; link.download = `benchmark-${analysisId}-${selectionId || 'whole-protein'}-${edgeMode}-${termMode}.json`;
         document.body.appendChild(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 0);
-      }}>Download filtered view (JSON)</button>}<ExperimentalBenchmarkResults key={`${analysisId}:${selectionId}:${edgeMode}:${termMode}`} result={result} /></> : !loading && <section className={panel}>Select an existing result or create a benchmark. Use PDB-only states with a single assigned categorical frame. Missing residues remain masked. State labels are managed on System → States.</section>}</main></div>
+      }}>Download filtered view (JSON)</button>}<CommonSupportButton projectId={projectId} systemId={systemId} clusterId={clusterId} analysisType={TYPE} analysisId={analysisId} /><ExperimentalBenchmarkResults key={`${analysisId}:${selectionId}:${edgeMode}:${termMode}`} result={result} system={system} /></> : !loading && <section className={panel}>Select an existing result or create a benchmark. Use PDB-only states with a single assigned categorical frame. Missing residues remain masked. State labels are managed on System → States.</section>}</main></div>
     <HelpDrawer open={help} onClose={() => setHelp(false)} title="Experimental Structure Benchmark" docPath="/docs/experimental_structure_benchmark.md" />
     {info && <Overlay title="Benchmark metadata" onClose={() => setInfo(null)}><pre className="whitespace-pre-wrap break-words text-xs">{JSON.stringify(info, null, 2)}</pre></Overlay>}
     {modal && <Overlay title="New Experimental Structure Benchmark" onClose={() => setModal(false)}><form onSubmit={submit} className="space-y-4">
       {error && <p role="alert" className="text-red-400">{error}</p>}
       <p className="text-sm text-gray-400">Scores are E_A − E_B in zero-sum gauge. Select static structures, explicit labels and independent model contrasts. Missing coordinates are masked; all comparisons use the same common-support definition.</p>
       <label className="block">Benchmark name<input className={`${input} w-full`} value={form.name} onChange={(e) => update('name', e.target.value)} placeholder="Experimental structure benchmark" /></label>
-      <StateLabelPairSelector states={context.states} catalog={context.label_catalog || []} pair={form.state_label_pair} onChange={(pair) => update('state_label_pair', pair)} overlapPolicy={form.overlap_policy} onOverlapChange={(v) => update('overlap_policy', v)} />
+      <StateLabelPairSelector states={context.states} catalog={context.label_catalog || []} pair={form.state_label_pair} onChange={(pair) => setForm((old) => ({ ...old, state_label_pair: pair, state_subset: null }))} overlapPolicy={form.overlap_policy} onOverlapChange={(v) => update('overlap_policy', v)} />
+      <details><summary className="cursor-pointer text-sm">Advanced: restrict the analyzed cohort</summary><label className="block text-sm"><input type="checkbox" checked={form.state_subset !== null} onChange={(e) => update('state_subset', e.target.checked ? allCohort.states.map((s) => s.state_id) : null)} /> Choose a subset instead of all label members (common support is recomputed for this subset)</label>{form.state_subset !== null && <div className="max-h-48 overflow-auto">{allCohort.states.map((s) => <label className="block text-sm" key={s.state_id}><input type="checkbox" checked={form.state_subset.includes(s.state_id)} onChange={(e) => update('state_subset', e.target.checked ? [...form.state_subset, s.state_id] : form.state_subset.filter((id) => id !== s.state_id))} /> {s.name}</label>)}</div>}</details>
       {!!nonStatic.length && <p role="alert">This benchmark requires single-frame structures. Matching trajectory states: {nonStatic.map((s) => s.name).join(', ')}. Use structure-specific labels; these states cannot be silently omitted.</p>}
       <h3 className="font-semibold">Automatically included states</h3><div className="max-h-64 space-y-2 overflow-auto">{cohort.states.map((state) => <div className="flex flex-wrap items-center justify-between gap-2 text-sm" key={state.state_id}><span>{state.name} ({state.n_frames} frames; {(state.labels || []).join(', ')})</span>
         {state.assigned_samples.length > 1 && <select className={input} value={form.state_samples[state.state_id] || ''} onChange={(e) => update('state_samples', { ...form.state_samples, [state.state_id]: e.target.value })}><option value="">Choose one-frame assignment</option>{state.assigned_samples.map((s) => <option key={s.sample_id} value={s.sample_id}>{s.name}</option>)}</select>}
@@ -163,7 +166,7 @@ export default function ExperimentalBenchmarkPage() {
         {['positive_label', 'negative_label'].map((key) => <label key={key}>AUC {key === 'positive_label' ? 'positive' : 'negative'} category<select className={`${input} w-full`} value={form[key]} onChange={(e) => update(key, e.target.value)}><option value="">No AUC</option>{form.state_label_pair.filter(Boolean).map((c) => <option key={c} value={c}>{c}</option>)}</select></label>)}
       </div><label className="block text-xs"><input type="checkbox" checked={form.best_oriented} onChange={(e) => update('best_oriented', e.target.checked)} /> Also report best-oriented AUC separately (preserve original AUC)</label><label className="block text-xs"><input type="checkbox" checked={form.bh} onChange={(e) => update('bh', e.target.checked)} /> Benjamini–Hochberg q for ordinal Spearman tests (raw/common families separately)</label>
       <p className="text-xs text-gray-400">Single PDB references cannot provide reliable bootstrap intervals. Label names have no software-inferred biological ordering or meaning. Constant/unsupported quantities remain unavailable.</p>
-      <button disabled={busy || cohort.states.length < 2 || !form.contrasts.length || !cohort.valid || !!nonStatic.length} className="rounded bg-blue-700 px-4 py-2 font-semibold text-white disabled:opacity-50">{busy ? 'Submitting...' : 'Run benchmark'}</button>
+      <button disabled={busy || cohort.states.length < 2 || !form.contrasts.length || !cohort.valid || !form.state_label_pair.every((tag) => cohort.states.some((s) => s.labels.includes(tag))) || !!nonStatic.length} className="rounded bg-blue-700 px-4 py-2 font-semibold text-white disabled:opacity-50">{busy ? 'Submitting...' : 'Run benchmark'}</button>
     </form></Overlay>}
   </div>;
 }

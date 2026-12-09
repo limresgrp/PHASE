@@ -535,3 +535,21 @@ def test_endpoint_frustration_framewise_payload_includes_rankings_and_slice(monk
     assert "ranking" in payload
     assert len(payload["ranking"]["score_node_sym_topj_default"]) == 4
     assert sorted(payload["ranking"]["rank_node_sym_topj_default"]) == [0, 1, 2, 3]
+
+
+def test_delta_energy_worker_excludes_noncommon_nodes_and_incident_edges(tmp_path):
+    from phase.potts.analysis_run import _delta_energy_sample_worker
+    paths = []
+    for name, values in [('a', [np.array([-1., 1.]), np.array([-4., 4.])]), ('b', [np.zeros(2), np.zeros(2)])]:
+        path = tmp_path / f'{name}.npz'
+        save_potts_model(PottsModel(h=values, J={(0, 1): np.array([[2., -2.], [-2., 2.]]) if name == 'a' else np.zeros((2, 2))}, edges=[(0, 1)]), path)
+        paths.append(path)
+    sample = tmp_path / 'sample.npz'
+    save_sample_npz(sample, labels=np.array([[0, 1], [1, 0]]))
+    result = _delta_energy_sample_worker(dict(model_a_path=str(paths[0]), model_b_path=str(paths[1]), sample_id='s', sample_path=str(sample), common_node_mask=[True, False]))
+    np.testing.assert_allclose(result['delta_energy'], [-1., 1.])
+    assert not result['delta_node_energy'][:, 1].any()
+    assert not result['delta_edge_energy'].any()
+    assert result['missing_mask'][:, 1].all()
+    with np.load(sample) as data:
+        assert data['labels'].tolist() == [[0, 1], [1, 0]]

@@ -14,6 +14,7 @@ router = APIRouter(prefix="/projects/{project_id}/systems/{system_id}/metastable
 
 
 class HotspotRequest(BaseModel):
+    support_mode: Literal["common_support", "raw"] = "common_support"
     model_a_id: str
     model_b_id: str
     mode: Literal["parameter", "ensemble"] = "ensemble"

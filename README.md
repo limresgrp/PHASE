@@ -38,6 +38,11 @@ are reported, never silently skipped. Benchmarks require single-frame states.
 Saved results retain the submitted label snapshot; edit tags and rerun/update to
 change an analysis cohort. Old schemes are not automatically converted to tags.
 
+
+Use the trash button next to a label in **System → Labels** to delete it.
+After confirmation it is removed from every assigned state as well. Saved
+analysis snapshots are unchanged; rerun/update analyses to change their cohort.
+
 The console offers **Edit state labels**, and prompts for labels when adding a
 state. The direct CLI replaces all labels on one state:
 

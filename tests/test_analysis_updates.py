@@ -17,7 +17,9 @@ def source(store, kind='delta_energy', **options):
     directory.mkdir(parents=True)
     metadata = dict(analysis_id=identifier, analysis_type=kind, model_a_id='a', model_b_id='b',
                     sample_ids=['s0'], frame_limits={'s0': 1}, seed=37, energy_bins=90,
-                    md_label_mode='assigned', drop_invalid=False, **options)
+                    md_label_mode='assigned', drop_invalid=False, common_residue_keys=['res_2_SER', 'res_3_ALA'], **options)
+    for sample in store.sample_entries:
+        sample.update(missing_residue_keys=[], missing_label=-2)
     (directory / 'analysis_metadata.json').write_text(json.dumps(metadata))
     return identifier, directory, read_source(directory)[1]
 
@@ -43,8 +45,8 @@ def test_coverage_reports_included_ready_unbuilt_ambiguous_and_static_only(store
     assert result['included_state_ids'] == ['s0']
     missing = {s['state_id']: s for s in result['missing_states']}
     assert missing['s1']['eligible'] and missing['s2']['eligible']
-    assert not missing['s3']['eligible'] and 'Multiple' in missing['s3']['reason']
-    assert not missing['new']['eligible']
+    assert 's3' not in missing  # Ambiguous assignments cannot prove frozen support.
+    assert 'new' not in missing  # Unknown support is no longer suggested.
     benchmark = coverage_for_analysis({'analysis_type': 'experimental_structure_benchmark', 'state_ids': ['s0']},
                                       store.states, store.sample_entries)
     assert 's2' not in {s['state_id'] for s in benchmark['missing_states']}
@@ -113,6 +115,8 @@ def test_update_assigns_missing_labels_in_same_process_before_analysis(store, mo
     import phase.workflows.clustering as clustering
     import phase.potts.analysis_run as analysis
     identifier, _, revision = source(store)
+    store.states['s1'].residue_keys = ['res_2_SER', 'res_3_ALA']
+    store.states['s1'].missing_residue_keys = []
     store.sample_entries = [s for s in store.sample_entries if s['state_id'] != 's1']
     def assign(*args, **kwargs):
         assert args[-1] == 's1' and kwargs['workers'] == 1
@@ -250,3 +254,13 @@ def test_tag_benchmark_coverage_excludes_unrelated_and_overlapping_states():
                     label_scheme_snapshot=dict(source='state_labels', categories=['A', 'B'], overlap_policy='exclude'))
     coverage = coverage_for_analysis(metadata, states, [])
     assert [s['state_id'] for s in coverage['missing_states']] == ['b']
+
+
+def test_update_suggestions_require_superset_of_frozen_support_without_loading_arrays(store, monkeypatch):
+    source(store)
+    store.sample_entries[1]['missing_residue_keys'] = ['res_3_ALA']
+    # More available residues is fine, but losing a previously scored residue is not.
+    monkeypatch.setattr(np, 'load', lambda *a, **k: pytest.fail('Compact support metadata should suffice'))
+    choices = list_state_coverage(store, 'p', 's', 'c')['analyses'][0]['missing_states']
+    assert 's1' not in [row['state_id'] for row in choices]
+    assert 's2' in [row['state_id'] for row in choices]

@@ -26,6 +26,7 @@ def _build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--energy-bins", type=int, default=80)
     ap.add_argument("--workers", type=int, default=0, help="Parallel workers for local analysis (0=auto).")
+    ap.add_argument("--support-mode", choices=["common_support", "raw"], default="common_support")
     ap.add_argument("--progress", action="store_true", help="Show a local progress bar while processing samples.")
     return ap
 
@@ -93,6 +94,7 @@ def main(argv: list[str] | None = None) -> int:
         progress_bar = None
         try:
             out = upsert_delta_energy_analysis(
+                support_mode=args.support_mode,
                 project_id=str(args.project_id),
                 system_id=str(args.system_id),
                 cluster_id=str(args.cluster_id),
