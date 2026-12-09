@@ -104,6 +104,14 @@ def delete_label(store, project, system_id, name):
     return system
 
 
+def annotation_snapshot(system, state_ids):
+    """Freeze descriptive tags without assigning mutually exclusive groups."""
+    return dict(name='Independent structures (no label grouping)', kind='categorical',
+                categories=['Selected structures'], labels={}, source='state_annotations',
+                state_ids=list(state_ids),
+                state_labels={sid: list(getattr(system.states[sid], 'labels', [])) for sid in state_ids})
+
+
 def resolve_pair(system, pair, overlap_policy='error'):
     pair = normalize_labels(pair)
     if len(pair) != 2 or overlap_policy not in ('error', 'exclude'):

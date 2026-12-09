@@ -485,3 +485,35 @@ def test_state_tag_benchmark_persists_membership_and_all_tags(store):
     assert set(result['state_ids']) == set(store.states)
     assert result['label_scheme_snapshot']['source'] == 'state_labels'
     assert result['label_scheme_snapshot']['state_labels']['s0'] == ['A', 'ligand']
+
+
+def test_direct_structure_selection_needs_no_labels_and_preserves_tags(store):
+    states = list(store.states)
+    store.states[states[0]].labels = ['A', 'B', 'ligand']
+    result = run_experimental_benchmark('p', 's', 'c', store=store, state_ids=states,
+        contrasts=[dict(model_a_id='a', model_b_id='b')])
+    snapshot = result['label_scheme_snapshot']
+    assert result['state_ids'] == states
+    assert snapshot['source'] == 'state_annotations'
+    assert snapshot['labels'] == {}
+    assert snapshot['state_labels'][states[0]] == ['A', 'B', 'ligand']
+    assert snapshot['state_labels'][states[1]] == []
+    from phase.analysis.experimental_benchmark import project_benchmark
+    summary = project_benchmark(store.root / 'analyses' / result['analysis_type'] / result['analysis_id'])
+    assert len(summary['scores']) == len(states)
+    assert all(row['label'] is None for row in summary['scores'])
+
+
+def test_interactive_benchmark_defaults_to_direct_structures_without_labels(store, monkeypatch):
+    from phase.scripts.experimental_structure_benchmark import interactive_config
+    # Mode, structures, models A/B, another axis, then default analysis settings.
+    answers = iter(['', '1,2', '1', '2', '', 'parameter', '', '', '', '', '', '', ''])
+    prompts = []
+    def answer(prompt):
+        prompts.append(prompt)
+        return next(answers)
+    monkeypatch.setattr('builtins.input', answer)
+    config = interactive_config(store, 'p', 's', 'c')
+    assert len(config['state_ids']) == 2
+    assert 'state_label_pair' not in config
+    assert not any('Compute AUC' in prompt for prompt in prompts)

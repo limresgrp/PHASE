@@ -508,8 +508,11 @@ def run_experimental_benchmark(project_id, system_id, cluster_id, *, store, stat
     state_ids = state_ids or []
     if len(state_ids) < 2 or len(set(state_ids)) != len(state_ids) or not set(state_ids) <= set(system.states):
         raise ValueError('Select at least two distinct existing static states.')
-    if bool(scheme_id) == bool(label_scheme):
-        raise ValueError('Supply one saved label scheme ID or one explicit label scheme snapshot.')
+    if scheme_id and label_scheme:
+        raise ValueError('Supply a saved label scheme ID or an explicit snapshot, not both.')
+    if not scheme_id and not label_scheme:
+        from phase.services.state_labels import annotation_snapshot
+        label_scheme = annotation_snapshot(system, state_ids)
     if scheme_id:
         scheme = get_scheme(store, project_id, system_id, scheme_id)
     else:
@@ -520,7 +523,7 @@ def run_experimental_benchmark(project_id, system_id, cluster_id, *, store, stat
         if label_scheme.get('scheme_id'):
             scheme['labels'] = dict(label_scheme['labels'])
         scheme.update({k: label_scheme[k] for k in ('scheme_id', 'revision', 'updated_at') if k in label_scheme})
-        if label_scheme.get('source') == 'state_labels':
+        if label_scheme.get('source') in ('state_labels', 'state_annotations'):
             scheme.update({k: label_scheme[k] for k in ['state_labels', 'state_ids', 'excluded_overlap_ids', 'overlap_policy', 'source', 'matching_state_ids'] if k in label_scheme})
     # Deleted annotations on unselected states do not invalidate a historical scheme.
     if any(scheme['labels'].get(s) not in scheme['categories'] for s in state_ids if s in scheme['labels']):

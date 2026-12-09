@@ -186,6 +186,9 @@ def _compute_update(store, project, system, cluster, kind, identifier, state_ids
         params.update(state_ids=list(dict.fromkeys(metadata['state_ids'] + state_ids)),
                       label_scheme=deepcopy(metadata['label_scheme_snapshot']), name=metadata.get('name'))
         snapshot = metadata['label_scheme_snapshot']
+        if snapshot.get('source') == 'state_annotations':
+            from phase.services.state_labels import annotation_snapshot
+            params['label_scheme'] = annotation_snapshot(store.get_system(project, system), params['state_ids'])
         if snapshot.get('source') == 'state_labels':
             # Updating explicitly re-resolves the entire current tagged cohort.
             from phase.services.state_labels import resolve_pair

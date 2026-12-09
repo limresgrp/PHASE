@@ -1,4 +1,4 @@
-import { axisPairs, benchmarkTraces, discordancePairs } from './experimentalBenchmark';
+import { axisPairs, benchmarkTraces, discordancePairs, benchmarkLabelStyle, benchmarkDisplayLabels } from './experimentalBenchmark';
 const result = {
   states: [{ state_id: 's', name: 'Structure' }, { state_id: 't', name: 'Other' }],
   label_scheme: { categories: ['User category'] },
@@ -26,4 +26,51 @@ test('maps ranks only, includes raw/common support in hover, and excludes null c
 test('display discordance thresholds are numeric criteria, never impute null to zero', () => {
   expect(discordancePairs(result, .2, 2)).toHaveLength(1);
   expect(discordancePairs(result, .05, 2)).toHaveLength(0);
+});
+
+test('state labels style rank maps independently from frozen analysis groups', () => {
+  const annotated = { ...result, states: [{ ...result.states[0], labels: ['ZMA', 'Antagonist'] }, result.states[1]] };
+  const traces = benchmarkTraces(annotated, 0, 1, 'common', {
+    byStateLabel: true, styles: { '"Antagonist"': { color: '#123456', symbol: 'star' } },
+  });
+  expect(traces).toHaveLength(1);
+  expect(traces[0].name).toBe('Antagonist');
+  expect(traces[0].marker).toMatchObject({ color: '#123456', symbol: 'star' });
+  expect(traces[0].x).toEqual([.25]);
+  expect(traces[0].customdata[0][15]).toBe('ZMA, Antagonist');
+  expect(benchmarkTraces(annotated, 0, 1)[0].name).toBe('User category');
+});
+
+test('unlabelled points remain visible and extended palette produces valid colors', () => {
+  const traces = benchmarkTraces({ ...result, states: [{ ...result.states[0], labels: [] }] }, 0, 1, 'common', { byStateLabel: true });
+  expect(traces[0].name).toBe('Unlabelled');
+  expect(traces[0].marker.color).toBe('#6b7280');
+  expect(benchmarkLabelStyle(40).color).toMatch(/^#[0-9a-f]{6}$/);
+});
+
+test('label hierarchy falls back on hiding and never changes ranks or hover tags', () => {
+  const annotated = { ...result, states: [{ ...result.states[0], labels: ['full_agonist', 'coupling_partner'] }] };
+  const options = { byStateLabel: true, labelOrder: ['coupling_partner', 'full_agonist'] };
+  const first = benchmarkTraces(annotated, 0, 1, 'common', options)[0];
+  expect(first.name).toBe('coupling_partner');
+  const fallback = benchmarkTraces(annotated, 0, 1, 'common', { ...options, hiddenLabels: ['coupling_partner'] })[0];
+  expect(fallback.name).toBe('full_agonist');
+  expect(fallback.x).toEqual(first.x);
+  expect(fallback.y).toEqual(first.y);
+  expect(fallback.customdata[0][15]).toBe('full_agonist, coupling_partner');
+  expect(benchmarkTraces(annotated, 0, 1, 'common', { ...options, hiddenLabels: ['coupling_partner', 'full_agonist'] })).toEqual([]);
+});
+
+test('styles stay bound to label when hierarchy changes and lower-priority tags remain editable', () => {
+  const annotated = { ...result, states: [{ ...result.states[0], labels: ['A', 'B'] }] };
+  expect(benchmarkDisplayLabels(annotated)).toEqual(['A', 'B']);
+  const base = benchmarkTraces(annotated, 0, 1, 'common', { byStateLabel: true, labelOrder: ['B', 'A'] });
+  const fallback = benchmarkTraces(annotated, 0, 1, 'common', { byStateLabel: true, hiddenLabels: ['A'] });
+  expect(base[0].marker).toEqual(fallback[0].marker);
+  expect(benchmarkDisplayLabels(annotated, ['removed', 'B'])).toEqual(['B', 'A']);
+});
+
+test('genuinely unlabelled structures can be hidden separately', () => {
+  const annotated = { ...result, states: [result.states[0]] };
+  expect(benchmarkTraces(annotated, 0, 1, 'common', { byStateLabel: true, hiddenLabels: [null] })).toEqual([]);
 });

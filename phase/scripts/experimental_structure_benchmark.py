@@ -18,18 +18,24 @@ def interactive_config(store, project, system, cluster):
         if not indices or any(i < 0 or i >= len(rows) for i in indices) or len(set(indices)) != len(indices) or (not multiple and len(indices) != 1):
             raise ValueError('Select valid, distinct menu numbers.')
         return [rows[i] for i in indices] if multiple else rows[indices[0]]
-    catalog = [dict(name=label) for label in context.get('label_catalog', [])]
-    if len(catalog) < 2:
-        raise ValueError('Add state labels on the System page or with set-labels first.')
-    pair = [choose('Choose label A:', catalog, 'name')['name'], choose('Choose label B:', catalog, 'name')['name']]
-    policy = 'exclude' if input('Explicitly exclude states carrying both labels? (y/N): ').strip().lower() == 'y' else 'error'
-    snapshot = resolve_pair(store.get_system(project, system), pair, policy)
-    states = [s for s in context['states'] if s['state_id'] in snapshot['state_ids']]
-    nonstatic = [s['name'] for s in states if s['n_frames'] > 1]
-    if nonstatic:
-        raise ValueError('Benchmark needs static structures; matching trajectory states: ' + ', '.join(nonstatic))
-    print('Automatically included states: ' + ', '.join(s['name'] for s in states))
-    config = {'state_label_pair': pair, 'state_label_snapshot': snapshot, 'overlap_policy': policy, 'contrasts': [], 'state_samples': {}}
+    config = {'contrasts': [], 'state_samples': {}}
+    if input('Select structures by two labels (optional grouping/AUC)? [y/N]: ').strip().lower() == 'y':
+        catalog = [dict(name=label) for label in context.get('label_catalog', [])]
+        if len(catalog) < 2:
+            raise ValueError('Add state labels on the System page or with set-labels first.')
+        pair = [choose('Choose label A:', catalog, 'name')['name'], choose('Choose label B:', catalog, 'name')['name']]
+        policy = 'exclude' if input('Explicitly exclude states carrying both labels? (y/N): ').strip().lower() == 'y' else 'error'
+        snapshot = resolve_pair(store.get_system(project, system), pair, policy)
+        states = [s for s in context['states'] if s['state_id'] in snapshot['state_ids']]
+        nonstatic = [s['name'] for s in states if s['n_frames'] > 1]
+        if nonstatic:
+            raise ValueError('Benchmark needs static structures; matching trajectory states: ' + ', '.join(nonstatic))
+        print('Automatically included states: ' + ', '.join(s['name'] for s in states))
+        config.update(state_label_pair=pair, state_label_snapshot=snapshot, overlap_policy=policy)
+    else:
+        states = choose('Select static structures (labels are optional annotations):',
+                        [s for s in context['states'] if s['n_frames'] == 1], 'state_id', True)
+        config['state_ids'] = [s['state_id'] for s in states]
     for state in states:
         if len(state['assigned_samples']) > 1:
             config['state_samples'][state['state_id']] = choose(f"Choose single-frame assignment for {state['name']}:", state['assigned_samples'], 'sample_id')['sample_id']
@@ -47,7 +53,7 @@ def interactive_config(store, project, system, cluster):
                 contrast[f'reference_{side}'] = [r['sample_id'] for r in refs]
         config['block_length'] = int(input('Bootstrap block length [50]: ') or 50)
         config['bootstrap'] = int(input('Bootstrap replicates (0 or >=50) [200]: ') or 200)
-    if input('Compute AUC for two supplied label categories? [y/N]: ').lower() == 'y':
+    if config.get('state_label_pair') and input('Compute AUC for two supplied label categories? [y/N]: ').lower() == 'y':
         config['positive_label'] = input('Positive category (higher score is positive): ').strip()
         config['negative_label'] = input('Negative category: ').strip()
         config['best_oriented'] = input('Also report best-oriented AUC separately? [y/N]: ').lower() == 'y'
@@ -68,7 +74,7 @@ def main(argv=None):
     parser.add_argument('--project-id', required=True)
     parser.add_argument('--system-id', required=True)
     parser.add_argument('--cluster-id')
-    parser.add_argument('--config', help='JSON containing state_ids, contrasts and scheme_id or label_scheme; all benchmark options supported')
+    parser.add_argument('--config', help='JSON containing state_ids and contrasts; label grouping is optional; all benchmark options supported')
     parser.add_argument('--interactive', action='store_true')
     parser.add_argument('--progress', action='store_true')
     parser.add_argument('--list-label-schemes', action='store_true')

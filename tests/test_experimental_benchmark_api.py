@@ -38,6 +38,21 @@ def request():
             'contrasts': [{'model_a_id': 'a', 'model_b_id': 'b'}]}
 
 
+def test_submit_direct_structures_without_label_groups(client):
+    http, queued, store = client
+    body = request(); body.pop('label_scheme')
+    store.states['s0'].labels = ['A', 'B', 'ligand']
+    response = http.post(BASE + '/analyses', json=body)
+    assert response.status_code == 200, response.text
+    snapshot = queued[0][1]['args'][2]['label_scheme']
+    assert snapshot['source'] == 'state_annotations'
+    assert snapshot['labels'] == {}
+    assert snapshot['state_labels']['s0'] == ['A', 'B', 'ligand']
+    store.states['s0'].labels = []
+    assert snapshot['state_labels']['s0'] == ['A', 'B', 'ligand']
+    assert http.post(BASE + '/analyses', json={**body, 'positive_label': 'A', 'negative_label': 'B'}).status_code == 400
+
+
 def test_system_scheme_crud_does_not_edit_states_and_explicit_order_roundtrips(client):
     http, _, store = client
     scheme = scientific_fixture()[3]

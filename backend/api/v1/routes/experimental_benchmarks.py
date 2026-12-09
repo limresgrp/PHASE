@@ -13,7 +13,7 @@ import tempfile
 
 from backend.api.v1.common import project_store, get_queue
 from phase.services.analysis_annotations import list_schemes, save_scheme, delete_scheme, get_scheme, validate_scheme
-from phase.services.state_labels import resolve_pair, restrict_label_cohort
+from phase.services.state_labels import annotation_snapshot, resolve_pair, restrict_label_cohort
 from phase.analysis.experimental_benchmark import ANALYSIS_TYPE, benchmark_context, project_benchmark
 
 router = APIRouter(prefix='/projects/{project_id}/systems/{system_id}/experimental-benchmarks')
@@ -118,8 +118,8 @@ async def submit(project_id: str, system_id: str, payload: BenchmarkRequest, que
             raise HTTPException(400, f'This benchmark requires static states; matching multi-frame states: {", ".join(nonstatic)}. No matching states were silently omitted.')
     if len(state_ids) < 2 or not set(state_ids) <= {s['state_id'] for s in context['states']} or len(set(state_ids)) != len(state_ids):
         raise HTTPException(400, 'Choose distinct existing states.')
-    if not tag_snapshot and bool(payload.scheme_id) == bool(payload.label_scheme):
-        raise HTTPException(400, 'Choose one label scheme or provide one explicit scheme.')
+    if payload.scheme_id and payload.label_scheme:
+        raise HTTPException(400, 'Choose a saved label scheme or an explicit scheme, not both.')
     models = {m['model_id'] for m in context['models']}
     if any(c.model_a_id == c.model_b_id or not {c.model_a_id, c.model_b_id} <= models for c in payload.contrasts):
         raise HTTPException(400, 'Contrasts require two different full/combined models in this cluster.')
@@ -138,8 +138,11 @@ async def submit(project_id: str, system_id: str, payload: BenchmarkRequest, que
     elif payload.scheme_id:
         snapshot = await call(get_scheme, project_store, project_id, system_id, payload.scheme_id)
         params.update(scheme_id=None, label_scheme=snapshot)
-    else:
+    elif payload.label_scheme:
         snapshot = await call(validate_scheme, _dump(payload.label_scheme), {s['state_id'] for s in context['states']})
+    else:
+        snapshot = await call(lambda: annotation_snapshot(project_store.get_system(project_id, system_id), state_ids))
+        params['label_scheme'] = snapshot
     if (payload.positive_label is None) != (payload.negative_label is None):
         raise HTTPException(400, 'Select both positive and negative AUC categories, or neither.')
     if payload.positive_label is not None and (payload.positive_label == payload.negative_label or not {payload.positive_label, payload.negative_label} <= set(snapshot['categories'])):

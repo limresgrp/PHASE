@@ -26,8 +26,9 @@ unusable descriptors must be masked, never treated as observed zeros.
 
 To investigate different supports, create separate analyses with different input
 cohorts. Model-pair runs use their selected samples; Comparative Reports use their
-selected states. Structure Benchmark additionally offers **Advanced: restrict the
-analyzed cohort** within its selected label pair (at least one state per label).
+selected states. Structure Benchmark lets you choose static states directly, independently
+of labels. Optional label-based selection also offers **Advanced: restrict the analyzed cohort**
+(at least one state per selected label).
 Each analysis freezes its own common support.
 
 Automatic updates suggest only new states that preserve every residue in the
@@ -149,7 +150,7 @@ This is an independent analysis. Existing model-pair, Sampling Explorer, hotspot
 1. Create a PDB-only state for each experimental structure on the System page (or console), then build descriptors. Missing residues are allowed.
 2. Assign these states to the same cluster categorical basis. Previously added states are read through their individual assigned MD sample files, not through the original cluster frame table.
 3. Use full or combined Potts models from that cluster. Raw delta correction patches are not full endpoints and are rejected.
-4. Select two state labels (all their static states are included) and one or more ordered contrasts `(model A, model B)`. At least two contrasts are needed for a 2D axis map; three compatible contrasts form a model triangle for the algebra check.
+4. Select the static/PDB-only states to plot (labels are optional) and one or more ordered contrasts `(model A, model B)`. At least two contrasts are needed for a 2D axis map; three compatible contrasts form a model triangle for the algebra check.
 
 A selected assignment must contain exactly one valid frame. The benchmark never silently selects a trajectory's first frame or averages a trajectory and calls it an experimental structure. Create a separate PDB-only state if necessary. Ordinary unassigned labels (-1) are errors, not masked missing residues. Missing coordinates use the framework's -2 marker.
 
@@ -163,12 +164,21 @@ Create reusable labels in **System → Labels**. Select one or more labels while
 adding a state, or later on **System → States → Edit state labels**. For example a structure may carry both
 `Antagonist` and its ligand name `ZMA`.
 
-Click **New benchmark**, choose state labels A/B and model contrasts. Every matching
-state is automatically included. States with both tags must be corrected or
-explicitly excluded (recorded in metadata); they cannot enter both groups.
-All matching states must be static/single-frame; trajectory states cause a clear
-error rather than being silently discarded. Additional tags do not affect grouping.
-Each group must contain at least one state. All run parameters are in the overlay.
+Click **New benchmark**, select any two or more static/PDB-only states, then
+choose model contrasts. Each selected structure is scored and plotted independently
+of its labels. Structures can have no tags, multiple tags, or overlapping tags;
+this does not exclude them or alter their energies/ranks. **Select all static states**
+is available. Common support is computed across the chosen structures.
+
+The optional **Select structures by two labels** mode is a convenience for comparing
+two groups and requesting AUC. Only this mode requires two distinct tags, at least
+one state per group, and explicit handling of overlapping membership. All matching
+states must be single-frame; multi-frame matches are reported, never silently dropped.
+The two biological labels are not the two Potts models: every model contrast still
+needs models A and B to define its energy-difference axis, and you may add many axes.
+
+Labels are descriptive annotations unless grouping statistics are explicitly requested.
+They do not enter the Potts energy calculation. All run parameters are in the overlay.
 Jobs run asynchronously and work with one RQ worker.
 
 Membership and all state tags are frozen when the web job is submitted. Editing
@@ -178,7 +188,7 @@ their assignments are not automatically migrated onto states.
 
 Result tabs:
 
-- **Rank maps & scores**: choose any pair of contrasts or generate all unordered axis-pair maps automatically (six maps per page to limit browser load). Coordinates are raw-support or common-support ranks, default common support. Color and marker shape encode only the supplied categories. Tooltips contain identities, labels, raw/common scores, both ranks and node/edge coverage. A full score table is below.
+- **Rank maps & scores**: choose any pair of contrasts or generate all unordered axis-pair maps automatically (six maps per page to limit browser load). Coordinates are raw-support or common-support ranks, default common support. By default, color and marker shape encode current state labels independently of statistical grouping. Open **Label colors and marker shapes** to customize each label or reset defaults. Use **Up / Down** to order labels from highest priority (top) to lowest. Each structure uses its highest-priority visible label. Uncheck **Show label** to hide that label: a multi-label structure falls back to its next visible label; a structure with no remaining visible labels is hidden. Truly unlabelled structures have their own grey category and visibility checkbox. All original tags remain in hover details. Colors and shapes stay attached to their label when reordering or hiding, consistently across all maps and PCoA. **Reset label priority and visibility** restores alphabetical priority and shows all labels without changing customized styles. Display hiding never recalculates ranks or changes the analyzed/common-support cohort. Turn off **Color and shape by state label** to restore the submitted analysis groups. These display-only controls apply consistently across rank maps and PCoA, without changing scores, ranks or statistics; custom styles last for the current result view. Tooltips contain identities, labels, raw/common scores, both ranks and node/edge coverage. A full score table is below.
 - **Label statistics**: ordinal Spearman and optional two-category AUC, separately for raw and common support.
 - **Axis relationships**: complete rank-Spearman and common-score Pearson matrices, plus exact raw-score algebra checks for complete triangles.
 - **Local fingerprints / PCoA**: embedding, positive-eigenvalue fractions, negative-eigenvalue mass and both full distance matrices.
@@ -190,7 +200,7 @@ Use the Info button for provenance and parameters, Delete to remove a result, an
 
 ## Console and Python CLI
 
-Open a cluster in `./scripts/phase_console.sh` and choose **Experimental Structure Benchmark**. The interactive workflow asks for two state labels and automatically includes all matching static states, then asks for model contrasts, optional AUC categories and hotspot references, fingerprint settings and thresholds.
+Open a cluster in `./scripts/phase_console.sh` and choose **Experimental Structure Benchmark**. The interactive workflow defaults to choosing static structures directly, regardless of labels, then asks for model contrasts, hotspot references, fingerprint settings and thresholds. Two-label selection and AUC are optional.
 
 The standalone interactive wrapper is:
 
@@ -231,12 +241,14 @@ Example configuration (replace all IDs):
 }
 ```
 
-Use `state_label_pair` for automatic membership; do not supply a partial state
+For label-independent JSON runs, provide `state_ids` and `contrasts` without any label scheme. Full state tags are saved as descriptive annotations.
+
+Use optional `state_label_pair` for automatic membership; do not supply a partial state
 list. `state_samples` optionally maps matching state IDs to explicit assignments.
 For ensemble hotspots, each contrast can include `reference_a` and `reference_b`
 lists of assigned MD samples. Prefer independent held-out references.
 Legacy explicit `label_scheme` or `scheme_id` JSON inputs remain accepted for
-reproducibility, including ordinal studies, but new interactive runs use state tags.
+reproducibility, including ordinal studies, and remain optional; new interactive runs default to direct structure selection.
 
 To replace state labels without running an analysis:
 

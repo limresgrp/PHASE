@@ -42,10 +42,11 @@ test('run hyperparameters stay in the popup and submit a background benchmark', 
   fireEvent.click(screen.getByRole('button', { name: /New benchmark/ }));
   const dialog = screen.getByRole('dialog');
   expect(within(dialog).getByText('Model contrasts')).toBeInTheDocument();
-  fireEvent.change(within(dialog).getByLabelText('Label A'), { target: { value: 'A' } });
-  fireEvent.change(within(dialog).getByLabelText('Label B'), { target: { value: 'B' } });
+  expect(within(dialog).queryByLabelText('Label A')).not.toBeInTheDocument();
+  fireEvent.click(within(dialog).getByLabelText('Include s1'));
+  fireEvent.click(within(dialog).getByLabelText('Include s2'));
   fireEvent.click(within(dialog).getByRole('button', { name: 'Run benchmark' }));
-  await waitFor(() => expect(api.requestJSON).toHaveBeenCalledWith(expect.stringMatching(/experimental-benchmarks\/analyses$/), expect.objectContaining({ method: 'POST', body: expect.objectContaining({ state_label_pair: ['A', 'B'], overlap_policy: 'error', fingerprint_mode: 'standardized' }) })));
+  await waitFor(() => expect(api.requestJSON).toHaveBeenCalledWith(expect.stringMatching(/experimental-benchmarks\/analyses$/), expect.objectContaining({ method: 'POST', body: expect.objectContaining({ state_ids: ['s1', 's2'], state_label_pair: null, positive_label: null, fingerprint_mode: 'standardized' }) })));
 });
 
 test('saved regional scope and edge mode request derived results and can restore whole protein', async () => {
@@ -64,7 +65,35 @@ test('labels are managed on states rather than a per-analysis scheme editor', as
   page(); await screen.findByText('Saved benchmark');
   expect(screen.queryByRole('button', { name: /Label schemes/ })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: /New benchmark/ }));
+  fireEvent.click(screen.getByLabelText('Select structures by two labels (optional grouping and AUC)'));
   expect(within(screen.getByRole('dialog')).getByText(/All matching states are included automatically/)).toBeInTheDocument();
+});
+
+test('optional label grouping still submits the complete selected pair', async () => {
+  page(); await screen.findByText('Saved benchmark');
+  fireEvent.click(screen.getByRole('button', { name: /New benchmark/ }));
+  const dialog = screen.getByRole('dialog');
+  fireEvent.click(within(dialog).getByLabelText('Select structures by two labels (optional grouping and AUC)'));
+  fireEvent.change(within(dialog).getByLabelText('Label A'), { target: { value: 'A' } });
+  fireEvent.change(within(dialog).getByLabelText('Label B'), { target: { value: 'B' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Run benchmark' }));
+  await waitFor(() => expect(api.requestJSON).toHaveBeenCalledWith(expect.stringMatching(/experimental-benchmarks\/analyses$/), expect.objectContaining({
+    method: 'POST', body: expect.objectContaining({ state_ids: [], state_label_pair: ['A', 'B'] }),
+  })));
+});
+
+test('no label catalog or state tags are needed to select all static structures', async () => {
+  api.requestJSON.mockImplementation((url) => Promise.resolve(url.includes('/context') ? {
+    ...choices, label_catalog: [], states: choices.states.map((s) => ({ ...s, labels: [] })),
+  } : { job_id: 'queued' }));
+  page(); await screen.findByText('Saved benchmark');
+  fireEvent.click(screen.getByRole('button', { name: /New benchmark/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Select all static states' }));
+  expect(screen.getByRole('button', { name: 'Run benchmark' })).toBeEnabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Run benchmark' }));
+  await waitFor(() => expect(api.requestJSON).toHaveBeenCalledWith(expect.stringMatching(/experimental-benchmarks\/analyses$/), expect.objectContaining({
+    body: expect.objectContaining({ state_ids: ['s1', 's2'], state_label_pair: null }),
+  })));
 });
 
 test('updating the selected benchmark reloads results even though the analysis ID is unchanged', async () => {

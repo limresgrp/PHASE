@@ -77,6 +77,7 @@ test('one global support selector switches fingerprints and statistics as well a
 
 test('state hovers and tables display all live tags while preserving the frozen analysis group', () => {
   render(<ExperimentalBenchmarkResults result={result} system={{ states: { s: { labels: ['Antagonist', 'ZMA'] }, t: { labels: [] } } }} />);
+  fireEvent.click(screen.getByLabelText('Color and shape by state label'));
   const trace = JSON.parse(screen.getAllByTestId('plot')[0].textContent)[0];
   expect(trace.customdata[0][1]).toBe('x');
   expect(trace.customdata[0][15]).toBe('Antagonist, ZMA');
@@ -86,6 +87,47 @@ test('state hovers and tables display all live tags while preserving the frozen 
   expect(screen.getByRole('columnheader', { name: 'All state labels' })).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Local fingerprints / PCoA' }));
   expect(screen.getByTestId('plot')).toHaveTextContent('Antagonist, ZMA');
+});
+
+test('label marker controls update all rank maps without changing coordinates', () => {
+  render(<ExperimentalBenchmarkResults result={result} system={{ states: { s: { labels: ['ZMA', 'Antagonist'] }, t: { labels: ['Agonist'] } } }} />);
+  const traces = () => JSON.parse(screen.getAllByTestId('plot')[0].textContent);
+  expect(traces().map((t) => t.name)).toEqual(['Agonist', 'Antagonist']);
+  const before = traces().map((t) => [t.x, t.y]);
+  fireEvent.change(screen.getByLabelText('Color for Antagonist'), { target: { value: '#abcdef' } });
+  fireEvent.change(screen.getByLabelText('Shape for Antagonist'), { target: { value: 'diamond' } });
+  expect(traces()[1].marker).toMatchObject({ color: '#abcdef', symbol: 'diamond' });
+  expect(traces().map((t) => [t.x, t.y])).toEqual(before);
+  fireEvent.click(screen.getByRole('button', { name: 'Reset label styles' }));
+  expect(traces()[1].marker.color).not.toBe('#abcdef');
+});
+
+test('label priority and visibility use the next visible tag consistently in maps and PCoA', () => {
+  const annotated = { ...result,
+    pcoa: { available: true, coordinates: [[0, 1], [1, 0]], positive_eigenvalue_fraction: [1, 0], negative_eigenvalue_fraction: 0 },
+  };
+  render(<ExperimentalBenchmarkResults result={annotated} system={{ states: { s: { labels: ['A', 'B'] }, t: { labels: [] } } }} />);
+  fireEvent.click(screen.getByText('Label colors and marker shapes'));
+  const traces = () => JSON.parse(screen.getAllByTestId('plot')[0].textContent);
+  const groupFor = (id) => traces().find((trace) => trace.customdata.some((point) => point[14] === id));
+  expect(groupFor('s').name).toBe('A');
+  fireEvent.change(screen.getByLabelText('Color for B'), { target: { value: '#123456' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Raise priority of B' }));
+  expect(groupFor('s').name).toBe('B');
+  expect(groupFor('s').marker.color).toBe('#123456');
+  fireEvent.click(screen.getByLabelText('Show label B'));
+  expect(groupFor('s').name).toBe('A');
+  expect(groupFor('s').customdata[0][15]).toBe('A, B');
+  fireEvent.click(screen.getByLabelText('Show label A'));
+  expect(groupFor('s')).toBeUndefined();
+  expect(groupFor('t').name).toBe('Unlabelled');
+  fireEvent.click(screen.getByRole('button', { name: 'Local fingerprints / PCoA' }));
+  expect(groupFor('s')).toBeUndefined();
+  expect(groupFor('t').name).toBe('Unlabelled');
+  fireEvent.click(screen.getByRole('button', { name: 'Rank maps & scores' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Reset label priority and visibility' }));
+  expect(groupFor('s').name).toBe('A');
+  expect(screen.getByLabelText('Color for B')).toHaveValue('#123456');
 });
 
 test('saved complete tags remain available without a current system, and PCoA preserves them', () => {
