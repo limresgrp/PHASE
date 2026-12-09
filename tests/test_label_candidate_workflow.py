@@ -7,7 +7,7 @@ import zipfile
 import numpy as np
 import pytest
 
-from phase.workflows.label_candidates import build, context, load_features, analysis_directory, read_result, term_detail, export
+from phase.workflows.label_candidates import build, context, load_features, analysis_directory, read_result, term_detail, structure_network, export
 
 
 @pytest.fixture
@@ -42,6 +42,8 @@ def test_reuses_frozen_terms_without_model_loading_and_caches_inputs(dataset):
     available = context(store, 'p', 's', 'c')
     assert len(available['sources']) == 1
     first = build(store, 'p', 's', 'c', **params)
+    available = context(store, 'p', 's', 'c')
+    assert available['analyses'][0]['comparisons'][0] == dict(comparison_id='comparison-0', target='target', reference='reference', n_target=3, n_reference=3)
     assert first == build(store, 'p', 's', 'c', **params)
     directory = analysis_directory(store, 'p', 's', 'c', first['analysis_id'])
     report = read_result(directory)
@@ -137,3 +139,25 @@ def test_user_literature_annotations_are_explicit_and_not_inferred(dataset):
         build(store, 'p', 's', 'c', **config, annotations=[{**annotation, 'url': 'javascript:bad()'}])
     with pytest.raises(ValueError, match='canonical'):
         build(store, 'p', 's', 'c', **config, annotations=[{**annotation, 'residue_key': 'guessed-UniProt-offset'}])
+
+
+def test_structure_network_is_independent_of_pagination_and_keeps_mutation_inventory(dataset):
+    store, config, _ = dataset
+    meta = build(store, 'p', 's', 'c', **config)
+    directory = analysis_directory(store, 'p', 's', 'c', meta['analysis_id'])
+    index = directory / 'term_pages/comparison-0-axis0.json'
+    template = json.loads(index.read_text())[0]
+    rows = [{**template, 'feature_id': f'node-{i}', 'rank_biserial': .8} for i in range(275)]
+    rows += [{**template, 'feature_id': 'zero', 'rank_biserial': 0},
+             {**template, 'feature_id': 'missing', 'rank_biserial': None}]
+    index.write_text(json.dumps(rows))
+    assert len(read_result(directory, comparison_id='comparison-0', limit=200)['terms']) == 200
+    network = structure_network(directory, 'comparison-0', 0)
+    assert len(network['terms']) == network['total'] == 275
+    assert network['identity_available']['s0']
+    assert network['mutations']['s0'][0]['reference_name'] == 'THR'
+    assert network['mutations']['s0'][0]['actual_name'] == 'ALA'
+    assert network['mutations']['s1'] == []
+    assert structure_network(directory, 'comparison-0', 0, min_effect=.9)['total'] == 0
+    # Mutation inventory survives candidate filtering; orange markers are chosen in the UI.
+    assert structure_network(directory, 'comparison-0', 0, min_effect=.9)['mutations']['s0']

@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from backend.api.v1.common import project_store, get_queue
 from backend.api.v1.routes.experimental_benchmarks import call
 from phase.workflows.label_candidates import (context, load_features, analysis_directory,
-                                              read_result, term_detail, export)
+                                              read_result, term_detail, structure_network, automatic_candidates, export)
 
 router = APIRouter(prefix='/projects/{project_id}/systems/{system_id}/label-candidates')
 
@@ -117,6 +117,17 @@ async def detail(project_id: str, system_id: str, identifier: str, cluster_id: s
     return await call(lambda: term_detail(analysis_directory(project_store, project_id, system_id, cluster_id, identifier), comparison_id, feature_id))
 
 
+@router.get('/analyses/{identifier}/network')
+async def network(project_id: str, system_id: str, identifier: str, cluster_id: str, comparison_id: str,
+                  axis: int = Query(ge=0), term_type: Literal['node', 'edge'] | None = None,
+                  module_id: str | None = None, selection_id: str | None = None,
+                  max_q: float | None = Query(default=None, ge=0, le=1), min_effect: float = Query(default=0, ge=0, le=1),
+                  min_support: float = Query(default=0, ge=0, le=1), exclude_mutations: bool = False):
+    return await call(lambda: structure_network(analysis_directory(project_store, project_id, system_id, cluster_id, identifier),
+        comparison_id, axis, term_type=term_type, module_id=module_id, selection_id=selection_id,
+        max_q=max_q, min_effect=min_effect, min_support=min_support, exclude_mutations=exclude_mutations))
+
+
 @router.delete('/analyses/{identifier}')
 async def delete(project_id: str, system_id: str, identifier: str, cluster_id: str):
     def remove():
@@ -126,6 +137,18 @@ async def delete(project_id: str, system_id: str, identifier: str, cluster_id: s
         shutil.rmtree(directory)
         return dict(status='deleted')
     return await call(remove)
+
+
+@router.get('/analyses/{identifier}/automatic')
+async def automatic(project_id: str, system_id: str, identifier: str, cluster_id: str, comparison_id: str,
+                    min_effect: float = Query(default=.5, ge=0, le=1), min_recurrence: float = Query(default=1., ge=0, le=1),
+                    max_q: float = Query(default=.05, ge=0, le=1), min_stability: float = Query(default=0, ge=0, le=1),
+                    min_loo: float = Query(default=0, ge=0, le=1), term_type: Literal['node', 'edge'] | None = None,
+                    selection_id: str | None = None, exclude_mutations: bool = False, exploratory: bool = False):
+    return await call(lambda: automatic_candidates(analysis_directory(project_store, project_id, system_id, cluster_id, identifier),
+        comparison_id, min_effect=min_effect, min_recurrence=min_recurrence, max_q=max_q,
+        min_stability=min_stability, min_loo=min_loo, term_type=term_type, selection_id=selection_id,
+        exclude_mutations=exclude_mutations, exploratory=exploratory))
 
 
 @router.get('/analyses/{identifier}/download')

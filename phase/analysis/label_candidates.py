@@ -14,6 +14,64 @@ DISCLAIMER = ('PHASE contributions are model-score decomposition terms. Candidat
               'structural association with supplied labels and does not establish causality.')
 
 
+def cross_axis_candidates(rows, axes, min_effect=.5, min_recurrence=1., max_q=.05,
+                          min_stability=0., min_loo=0.):
+    """Unsigned recurrence; max-p intersection-union test, then dependence-safe BY.
+
+    The null is that at least one saved axis has no association. Missing tests
+    contribute p=1, never evidence. Display thresholds do not change FDR families.
+    """
+    if not axes or len(set(axes)) != len(axes) or any(not np.isfinite(v) or not 0 <= v <= 1 for v in
+                       [min_effect, min_recurrence, max_q, min_stability, min_loo]):
+        raise ValueError('Choose axes and thresholds between zero and one.')
+    grouped = {}
+    for row in rows:
+        grouped.setdefault(row['term_id'], {})[row['axis']] = row
+    candidates = []
+    for term_id, by_axis in grouped.items():
+        first = next(iter(by_axis.values()))
+        details = []
+        for axis in axes:
+            row = by_axis.get(axis, {})
+            effect = row.get('rank_biserial')
+            probability = row.get('permutation_p')
+            valid = bool(row.get('inference')) and probability is not None and np.isfinite(probability)
+            details.append(dict(axis=axis, effect=effect, permutation_p=probability,
+                valid=valid, stability=row.get('stability_frequency'), loo=row.get('loo_recurrence')))
+        magnitudes = [abs(d['effect']) for d in details if d['effect'] is not None and np.isfinite(d['effect'])]
+        tested = sum(d['valid'] for d in details)
+        complete = tested == len(axes) and len(magnitudes) == len(axes)
+        supporting = sum(d['effect'] is not None and abs(d['effect']) >= min_effect for d in details)
+        stability = [d['stability'] for d in details if d['stability'] is not None]
+        loo = [d['loo'] for d in details if d['loo'] is not None]
+        stability_pass = not min_stability or len(stability) == len(axes) and min(stability) >= min_stability
+        loo_pass = not min_loo or len(loo) == len(axes) and min(loo) >= min_loo
+        score = float(np.median(magnitudes)) if magnitudes else None
+        strength_pass = complete and score >= min_effect and supporting / len(axes) >= min_recurrence
+        candidate = {key: first.get(key) for key in ['canonical_identity', 'term_type', 'residue_indices', 'keys']}
+        candidate.update(term_id=term_id, feature_id=f'consensus:{term_id}', discrimination_score=score,
+            worst_axis_effect=min(magnitudes) if magnitudes and complete else None,
+            supporting_axes=supporting, tested_axes=tested, total_axes=len(axes), recurrence=supporting / len(axes),
+            complete=complete, strength_pass=bool(strength_pass), stability_pass=bool(stability_pass), loo_pass=bool(loo_pass),
+            minimum_stability=min(stability) if len(stability) == len(axes) else None,
+            minimum_loo=min(loo) if len(loo) == len(axes) else None, axis_effects=details,
+            combined_p=max(d['permutation_p'] if d['valid'] else 1. for d in details),
+            mutation_states=sorted({sid for row in by_axis.values() for sid in row.get('mutation_states', [])}),
+            selection_ids=sorted({sid for row in by_axis.values() for sid in row.get('selection_ids', [])}))
+        candidates.append(candidate)
+    for kind in ['node', 'edge']:
+        family = [r for r in candidates if r['term_type'] == kind]
+        harmonic = sum(1 / i for i in range(1, len(family) + 1))
+        for row, qvalue in zip(family, bh_adjust([r['combined_p'] for r in family])):
+            row['consensus_q'] = min(1., float(qvalue) * harmonic)
+            row['qualified'] = bool(row['strength_pass'] and row['stability_pass'] and row['loo_pass'] and row['consensus_q'] <= max_q)
+            row['status'] = ('supported across saved axes' if row['qualified'] else
+                'incomplete evidence' if not row['complete'] else
+                'strong but not fully supported' if row['strength_pass'] else 'below effect/recurrence thresholds')
+    candidates.sort(key=lambda row: (not row['qualified'], -(row['discrimination_score'] or 0), row['consensus_q'], row['term_id']))
+    return clean_json(candidates)
+
+
 def effects(X, y):
     """Positive is target minus reference; missing measurements remain missing."""
     X = np.asarray(X, float)

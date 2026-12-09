@@ -15,7 +15,7 @@ import { hotspotColor } from '../../utils/hotspotMetrics';
 const NO_MARKERS = [];
 
 export default function HotspotStructure({ projectId, systemId, clusterId, system, data, nodes, edges, signed, maximum, focusKey,
-  title = 'Discriminative hotspot network', legend, formatRow, markers = NO_MARKERS }) {
+  title = 'Discriminative hotspot network', legend, formatRow, markers = NO_MARKERS, onStructureChange, colorForValue }) {
   const viewer = useRef(null);
   const queue = useRef(Promise.resolve());
   const loaded = useRef('');
@@ -29,6 +29,8 @@ export default function HotspotStructure({ projectId, systemId, clusterId, syste
   const states = Object.values(system?.states || {}).filter((state) => state.pdb_file);
   const selected = stateId || (system?.reference_pdb_file ? '_reference' : states[0]?.state_id);
   const onStatus = useCallback((status) => { if (status === 'ready') setReady(true); }, []);
+
+  useEffect(() => { onStructureChange?.(selected || ''); }, [selected, onStructureChange]);
 
   useEffect(() => {
     if (!ready) return undefined;
@@ -120,7 +122,7 @@ export default function HotspotStructure({ projectId, systemId, clusterId, syste
         mesh.currentGroup = labels.length;
         addCylinder(mesh, a.position, b.position, 1, { radiusTop: .18, radiusBottom: .18, radialSegments: 8 });
         labels.push(formatRow ? formatRow(row) : `${row.label}: effect ${row.effect.toPrecision(4)}; displayed ${row.color.toPrecision(4)}`);
-        colors.push(hotspotColor(row.color, maximum, signed));
+        colors.push((colorForValue || hotspotColor)(row.color, maximum, signed));
       }
       for (const [i, value] of residues) {
         if (cancelled) return;
@@ -131,7 +133,7 @@ export default function HotspotStructure({ projectId, systemId, clusterId, syste
           MS.core.rel.eq([MS.struct.atomProperty.macromolecular.pdbx_PDB_ins_code(), atom.insertion_code || '']),
         ]), 'chain-test': MS.core.rel.eq([MS.struct.atomProperty.macromolecular.auth_asym_id(), atom.chain || '']) };
         const expression = MS.struct.generator.atomGroups(tests);
-        await setStructureOverpaint(plugin, components, markerColors.get(i) ?? hotspotColor(value, maximum, signed), (s) =>
+        await setStructureOverpaint(plugin, components, markerColors.get(i) ?? (colorForValue || hotspotColor)(value, maximum, signed), (s) =>
           StructureSelection.toLociWithSourceUnits(Script.getStructureSelection(expression, s)));
       }
       if (labels.length && !cancelled) {
@@ -158,7 +160,7 @@ export default function HotspotStructure({ projectId, systemId, clusterId, syste
       }
     }).catch((err) => { if (!cancelled) { setError(err.message); setMessage(''); } });
     return () => { cancelled = true; };
-  }, [ready, selected, projectId, systemId, clusterId, data, nodes, edges, signed, maximum, focusKey, formatRow, markers]);
+  }, [ready, selected, projectId, systemId, clusterId, data, nodes, edges, signed, maximum, focusKey, formatRow, markers, colorForValue]);
 
   useEffect(() => () => { overlay.current?.destroy(); overlay.current = null; }, []);
 

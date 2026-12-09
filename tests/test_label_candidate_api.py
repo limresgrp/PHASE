@@ -54,6 +54,19 @@ def test_paged_results_details_zip_and_delete_do_not_modify_sources(api):
     page = client.get(endpoint + '/terms', params=dict(cluster_id='c', comparison_id='comparison-0', limit=1))
     assert page.status_code == 200 and len(page.json()['terms']) == 1
     feature = page.json()['terms'][0]['feature_id']
+    network = client.get(endpoint + '/network', params=dict(cluster_id='c', comparison_id='comparison-0', axis=0))
+    assert network.status_code == 200, network.text
+    assert network.json()['residue_keys'] == ['res_2', 'res_3', 'res_4']
+    assert network.json()['total'] > len(page.json()['terms'])
+    assert network.json()['mutations']['s0'][0]['actual_name'] == 'ALA'
+    invalid = client.get(endpoint + '/network', params=dict(cluster_id='c', comparison_id='missing', axis=0))
+    assert invalid.status_code == 400
+    automatic = client.get(endpoint + '/automatic', params=dict(cluster_id='c', comparison_id='comparison-0'))
+    assert automatic.status_code == 200 and automatic.json()['supported_count'] == 0
+    assert automatic.json()['single_axis']
+    exploratory = client.get(endpoint + '/automatic', params=dict(cluster_id='c', comparison_id='comparison-0', exploratory=True))
+    assert exploratory.status_code == 200 and exploratory.json()['total'] > 0
+    assert client.get(endpoint + '/automatic', params=dict(cluster_id='c', comparison_id='comparison-0', min_effect=2)).status_code == 422
     detail = client.get(endpoint + '/term', params=dict(cluster_id='c', comparison_id='comparison-0', feature_id=feature))
     assert detail.status_code == 200 and len(detail.json()['values']) == 6
     download = client.get(endpoint + '/download?cluster_id=c')

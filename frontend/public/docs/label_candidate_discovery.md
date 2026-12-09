@@ -37,6 +37,28 @@ The source-wide common support is preserved even if discovery selects fewer
 structures. Focusing another label pair or filtering rows never expands support,
 reruns tests, or changes the multiple-testing family.
 
+## Browsing Saved Comparisons
+
+The top **Label comparison** selector lists every saved label comparison in the
+selected cluster, across all discovery runs. You do not need to choose a run
+first. It opens the most recent run for that label direction by default.
+
+When several runs contain the same label pair, **Saved run** selects the exact
+cohort/setup. Grouping is navigation only: different structures, label schemes,
+axes, support masks and statistics are never pooled. Reversing target/reference
+remains a separate direction. The current view (for example 3D) stays selected
+when switching runs; display filters reset when switching to another run.
+
+**Manage saved runs & source data** keeps individual runs accessible and deletable.
+Deleting one does not remove other runs or source analyses. New analysis still
+controls whether to compute one comparison, all eligible pairs, or one-vs-rest;
+the browser lists only computed comparisons, never invents missing results.
+
+The ranking starts with a compact signed association chart; click a bar or term
+for inspection. Long explanations, provenance, downloads and secondary filters
+are collapsible. The 3D map prioritizes the viewer, with interpretation and
+mutation inventories available on demand.
+
 ## Reading the Sign
 
 Each selected PHASE axis is explicitly oriented as `E(model A) - E(model B)`.
@@ -51,10 +73,109 @@ For example, with an INzma-minus-Theo axis and target inverse agonist:
   physical contact strength, or proof that either whole structure is Theo-like.
 - Reversing the target/reference reverses the effect sign, not its strength.
 
-The 3D candidate map uses red for higher target-label contributions and blue for
-lower contributions. This legend is label-oriented, unlike endpoint-preference
-legends elsewhere. Only one axis can be colored at a time; axes are not silently
-averaged. Orange optionally marks mutated node candidates rather than an energy.
+## Candidates and the 3D Map
+
+A **candidate** is a node (residue contribution) or edge (interaction contribution)
+ranked by its association with the supplied labels on a specific PHASE axis.
+A ranked candidate is not automatically statistically significant or a biological
+switch. Set Maximum q to require permutation/FDR evidence, and Minimum
+|rank-biserial| to require a stronger association. Without a q filter, the map is
+exploratory, including terms that do not pass FDR.
+
+Choose a **label comparison** and **one PHASE axis**, then open 3D directly.
+No row click is required. All nonzero associations passing the current filters
+are shown, independently of ranking table pagination. Optional Top-N limits
+reduce clutter without changing the saved analysis or its statistics.
+
+- Red: higher local contribution in the target label; blue: higher in the
+  reference label. This is label association, **not** endpoint preference.
+- Intensity: absolute rank-biserial (0–1), not energy magnitude or q-value.
+- Colored lines: filtered interaction terms, not automatically physical contacts.
+- Gray: unselected, zero association or unavailable; not proof of no effect.
+- Orange: a sequence mismatch in the **displayed PDB**, relative to the system
+  reference. It overrides association color and is not an association score.
+
+By default, orange marks only mutated sites touching a displayed node or either
+endpoint of a displayed edge. Choose **All known mutations in displayed PDB** to
+also show context-only sites, or **None** to retain association colors. Those
+extra mutation markers do not become candidates. Mutations in other structures
+do not make the displayed PDB orange. The system reference has no mismatch
+relative to itself. PDBs without saved identity information are explicitly marked
+unavailable; no mutation is guessed.
+
+Below the viewer, a table shows reference-to-actual substitutions, actual PDB
+chain/residue numbering, candidate membership and orange-marker status.
+An expandable inventory lists mismatches across the selected comparison's
+structures. The ranking table's Mutation badge refers to any structure in the
+analysis, not necessarily the currently displayed PDB. Mutation visibility is
+separate from the display filter that hides candidate terms touching mismatches;
+no energies or statistics are recomputed.
+
+## Automatic Cross-Axis Identification
+
+Open **Automatic** after choosing a label comparison. This reads saved term
+statistics across **all axes in that run**, independently of the ordinary Axis
+selector. No model fitting, energy recomputation or new background job is needed.
+
+The main output is an unsigned discrimination strength:
+
+```text
+strength(term) = median over axes of abs(rank_biserial(term, axis))
+```
+
+A sign reversal between two PHASE contrasts does not cancel the strength: both
+axes can discriminate the labels while their score orientation differs. This is
+not the old signed axis-consistency score, nor an overall preference for one
+label. It is conditional on the chosen labels, cohort and model axes, not an
+intrinsic/universal property of the residue.
+
+Default automatic criteria:
+
+| Criterion | Default |
+| --- | --- |
+| Median absolute rank-biserial | at least 0.5 |
+| Fraction of axes with absolute rank-biserial at least that threshold | 1.0 (all axes) |
+| Consensus BY-adjusted q | at most 0.05 |
+| Valid inferential evidence | required on every saved axis |
+| Minimum stability / LOO | 0 (optional checks disabled) |
+
+The consensus p-value is the **largest** saved two-sided permutation p-value
+across axes. This intersection-union test asks for mean-difference association
+on every saved axis, without assuming axes are independent. A missing term,
+missing p-value or invalid inferential test contributes p=1 and cannot qualify.
+It does not multiply correlated p-values or select only favorable axes.
+
+The consensus p-values receive **Benjamini–Yekutieli (BY)** correction separately
+across canonical node terms and canonical edge terms within this label comparison.
+BY accommodates arbitrary dependence between tests, at the cost of power.
+The correction uses the full term families **before** display filters, and is
+not a correction across all label comparisons a user might inspect. Existing
+single-axis BH q-values remain unchanged. This is intentionally conservative;
+small PDB cohorts may produce zero supported candidates.
+
+**Include strong exploratory candidates** explicitly adds complete terms that
+pass strength/recurrence thresholds but fail some evidence criterion. Their
+status remains visible; they are not promoted to supported discoveries. There
+is no automatic top-k fallback. Positive optional stability/LOO thresholds require
+those values on every axis; unavailable evidence does not pass. Those sensitivity
+measures are descriptive, not predictive validation or proof against confounding.
+
+Use **Highlight in 3D** to show the selected automatic network. Darker **teal**
+means stronger unsigned discrimination (0–1); it does not mean antagonist-like,
+inverse-agonist-like, A-like or B-like. Colored residues are node terms and lines
+are interaction terms. An edge endpoint need not itself have a discriminative
+node term. Orange mutation markers retain their separate PDB-specific meaning.
+The heatmap shows magnitude per axis; hover reveals signed effects and consensus
+q. The JSON download records criteria, per-axis evidence and source provenance.
+
+Only axes already jointly analyzed on this run's input structures are combined.
+A one-axis run is explicitly labelled single-axis. To inspect more axes, create
+a multi-axis run on the desired structures. Separate runs/cohorts are never
+silently pooled. Correlated axes are not independent replication, and automatic
+selection remains hypothesis generation rather than causal identification.
+
+Statistical references: [BY FDR and dependence assumptions](https://www.statsmodels.org/stable/generated/statsmodels.stats.multitest.fdrcorrection.html),
+[intersection-union testing for co-primary endpoints](https://cloud.r-project.org/web/packages/MKinfer/MKinfer.pdf).
 
 ## Inputs and Defaults
 

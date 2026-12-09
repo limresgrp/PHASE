@@ -423,7 +423,7 @@ same name in `./scripts/phase_console.sh`, to discover label-associated residue
 and interaction terms from saved benchmark/report contributions. No model fitting
 or energy recomputation is needed. Results include exact/Monte Carlo permutation
 tests, separate node/edge FDR, descriptive stability, correlation modules, mapped
-3D inspection and eligibility-gated held-out contribution checks.
+3D inspection and eligibility-gated held-out contribution checks. The **Automatic** tab identifies strong cross-axis terms using unsigned effect recurrence and conservative all-axis evidence, with direct 3D highlighting; it can reuse existing multi-axis results.
 
 See the [inputs, statistical limits and interpretation guide](docs/label_candidate_discovery.md).
 

@@ -12,7 +12,7 @@ import zipfile
 import numpy as np
 
 from phase.analysis.experimental_benchmark import clean_json
-from phase.analysis.label_candidates import compute_candidates, DISCLAIMER
+from phase.analysis.label_candidates import compute_candidates, cross_axis_candidates, DISCLAIMER
 from phase.potts.comparative_report import cluster_directory, _digest
 from phase.potts.comparative_interpretation import identity_snapshot
 from phase.services.analysis_annotations import list_schemes, get_scheme
@@ -51,7 +51,16 @@ def context(store, project, system_id, cluster):
     analyses = []
     for path in (directory / 'analyses' / ANALYSIS_TYPE).glob('*/analysis_metadata.json'):
         try:
-            analyses.append(json.loads(path.read_text()))
+            meta = json.loads(path.read_text())
+            summary = path.parent / 'candidate_summary.json'
+            comparisons = (json.loads(summary.read_text()).get('comparisons', []) if summary.is_file()
+                           else meta.get('parameters', {}).get('comparisons', []))
+            meta['comparisons'] = [{key: c.get(key) for key in
+                ['comparison_id', 'target', 'reference', 'n_target', 'n_reference']} for c in comparisons]
+            for i, comparison in enumerate(meta['comparisons']):
+                comparison['comparison_id'] = comparison['comparison_id'] or f'comparison-{i}'
+                comparison['reference'] = comparison['reference'] or 'All other labels'
+            analyses.append(meta)
         except (OSError, ValueError):
             continue
     return dict(sources=sorted(sources, key=lambda r: (r['name'].casefold(), r['analysis_id'], r['axis_index'])),
@@ -333,7 +342,62 @@ def read_result(directory, **filters):
         rows = [row for row in rows if row['observed_fraction'] >= filters['min_support']]
     rows.sort(key=lambda row: (-(abs(row['rank_biserial']) if row['rank_biserial'] is not None else -1), row['feature_id']))
     total = len(rows); offset = max(0, int(filters.get('offset', 0))); limit = min(200, max(1, int(filters.get('limit', 50))))
-    return dict(terms=rows[offset:offset + limit], total=total, offset=offset, limit=limit)
+    return dict(terms=rows if filters.get('_all_terms') else rows[offset:offset + limit], total=total, offset=offset, limit=limit)
+
+
+def structure_network(directory, comparison_id, axis, **filters):
+    """All filtered, nonzero associations, independent of the ranking table page."""
+    directory = Path(directory)
+    summary = read_result(directory)
+    comparison = next((c for c in summary['comparisons'] if c['comparison_id'] == comparison_id), None)
+    if comparison is None or axis not in [a['axis'] for a in summary['axes']]:
+        raise ValueError('Choose an existing label comparison and one PHASE axis.')
+    rows = read_result(directory, comparison_id=comparison_id, axis=axis, _all_terms=True, **filters)['terms']
+    rows = [r for r in rows if r['rank_biserial'] is not None and abs(r['rank_biserial']) > 0]
+    fields = ['feature_id', 'canonical_identity', 'term_type', 'rank_biserial', 'residue_indices',
+              'keys', 'bh_q', 'inference', 'mutation_states', 'support_count']
+    return dict(**_structure_basis(directory, comparison), terms=[{key: r.get(key) for key in fields} for r in rows],
+                total=len(rows))
+
+
+def _structure_basis(directory, comparison):
+    with np.load(Path(directory) / 'state_feature_matrix.npz', allow_pickle=False) as data:
+        keys = data['residue_keys'].astype(str).tolist()
+    identities = json.loads((Path(directory) / 'residue_identities.json').read_text())
+    return dict(residue_keys=keys,
+        mutations={sid: [r for r in identities.get(sid, []) if r.get('mutated') is True] for sid in comparison['state_ids']},
+        identity_available={sid: bool(identities.get(sid)) for sid in comparison['state_ids']})
+
+
+def automatic_candidates(directory, comparison_id, min_effect=.5, min_recurrence=1., max_q=.05,
+                         min_stability=0., min_loo=0., term_type=None, selection_id=None,
+                         exclude_mutations=False, exploratory=False):
+    summary = read_result(directory)
+    comparison = next((c for c in summary['comparisons'] if c['comparison_id'] == comparison_id), None)
+    if comparison is None:
+        raise ValueError('Choose an existing label comparison.')
+    rows = read_result(directory, comparison_id=comparison_id, _all_terms=True)['terms']
+    criteria = dict(min_effect=min_effect, min_recurrence=min_recurrence, max_q=max_q,
+                    min_stability=min_stability, min_loo=min_loo)
+    rows = cross_axis_candidates(rows, [a['axis'] for a in summary['axes']], **criteria)
+    families = {kind: sum(r['term_type'] == kind for r in rows) for kind in ['node', 'edge']}
+    # Display restrictions are deliberately applied after the full-family correction.
+    if term_type:
+        rows = [r for r in rows if r['term_type'] == term_type]
+    if selection_id:
+        rows = [r for r in rows if selection_id in r['selection_ids']]
+    if exclude_mutations:
+        rows = [r for r in rows if not r['mutation_states']]
+    selected = [r for r in rows if r['qualified'] or exploratory and r['strength_pass']]
+    return dict(**_structure_basis(directory, comparison), terms=selected, total=len(selected),
+        source_analysis_id=summary['metadata']['analysis_id'], comparison=comparison,
+        automatic_implementation_sha256=hashlib.sha256(Path(__file__).read_bytes() + Path(cross_axis_candidates.__code__.co_filename).read_bytes()).hexdigest(),
+        supported_count=sum(r['qualified'] for r in rows), strong_count=sum(r['strength_pass'] for r in rows),
+        tested_terms=sum(families.values()), correction_families=families,
+        axes=summary['axes'], criteria=criteria, exploratory=exploratory,
+        single_axis=len(summary['axes']) == 1,
+        method='Median absolute rank-biserial; all-axis max-p intersection-union test; BY FDR separately for nodes and edges within this comparison. Missing axes/tests count as p=1. No cross-run pooling.',
+        disclaimer=DISCLAIMER)
 
 
 def term_detail(directory, comparison_id, feature_id):

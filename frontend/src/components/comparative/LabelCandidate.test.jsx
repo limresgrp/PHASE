@@ -37,7 +37,7 @@ test('setup uses persisted axes and saved labels, reports counts, and submits no
 });
 
 test('ranking is paged and mutation filtering only reloads results; details retain actual identities', async () => {
-  requestJSON.mockImplementation((url) => Promise.resolve(url.includes('/term?') ? { term, residue_keys: ['res_2'], axis_effects: [{ axis: 0, rank_biserial: 1 }], values: [{ state_id: 's0', name: 'PDB0', label: 'A', value: 2, identities: [{ actual_name: 'ALA', target_identity: 'A:88', mutated: true }] }] } : { terms: [term], total: 100, offset: 0, limit: 50 }));
+  requestJSON.mockImplementation((url) => Promise.resolve(url.includes('/network?') ? { terms: [term], total: 1, residue_keys: ['res_2'], mutations: {}, identity_available: {} } : url.includes('/term?') ? { term, residue_keys: ['res_2'], axis_effects: [{ axis: 0, rank_biserial: 1 }], values: [{ state_id: 's0', name: 'PDB0', label: 'A', value: 2, identities: [{ actual_name: 'ALA', target_identity: 'A:88', mutated: true }] }] } : { terms: [term], total: 100, offset: 0, limit: 50 }));
   render(<LabelCandidateResults report={report} endpoint="/analyses/id" clusterId="c" projectId="p" systemId="s" system={{}} />);
   await screen.findByRole('button', { name: 'THR_2' });
   fireEvent.click(screen.getByRole('checkbox', { name: /Hide terms touching sequence mismatches/ }));
