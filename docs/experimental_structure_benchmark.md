@@ -115,8 +115,8 @@ By default, missing assignments can be generated automatically for descriptor-re
 
 Open **Structure benchmark** in the system top navigation. The left sidebar contains the cluster and all existing benchmark results. Click a result to open its dedicated result URL.
 
-Create/edit multiple labels on **System → States**, either while adding a state
-or later using **Edit state labels**. For example a structure may carry both
+Create reusable labels in **System → Labels**. Select one or more labels while
+adding a state, or later on **System → States → Edit state labels**. For example a structure may carry both
 `Antagonist` and its ligand name `ZMA`.
 
 Click **New benchmark**, choose state labels A/B and model contrasts. Every matching

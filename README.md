@@ -25,9 +25,10 @@ This repository contains:
 ## State Labels
 
 In **System → States**, expand the state details and use **Edit state labels**.
-Each state can have several manually created labels, for example `Antagonist` and
-`ZMA`. Labels can also be added in the new-state dialog; press **Add label** or
-Enter for each tag, then save/create the state.
+Create reusable labels in the separate **System → Labels** section, for example
+`Antagonist` and `ZMA`. Select one or more existing labels in the new-state dialog
+or state label editor, then save/create the state. Label counts show how many
+states use each label; hover to see their names.
 
 Label Candidate Discovery and Experimental Structure Benchmark select two labels
 and automatically include every matching state. Extra tags do not affect the

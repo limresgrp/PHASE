@@ -4,8 +4,8 @@
 
 Ask **which local PHASE residue and interaction contributions associate with a
 user-supplied experimental label**. Examples include pharmacology, ligand family,
-coupling partner, construct, or experimental method. Assign multiple reusable tags
-on **System → States**, e.g. `Antagonist` and `ZMA`. Comparisons choose two tags
+coupling partner, construct, or experimental method. Create reusable tags in **System → Labels**, then assign one or more on
+**System → States**, e.g. `Antagonist` and `ZMA`. Comparisons choose two tags
 and automatically include every state with either tag. Additional tags are ignored.
 A state carrying both selected tags must be corrected or explicitly excluded
 (the exclusions are saved); it cannot be counted in both groups. Labels are

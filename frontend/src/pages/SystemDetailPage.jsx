@@ -1,4 +1,5 @@
 import { updateStateLabels } from '../api/projects';
+import SystemLabelsPanel from '../components/system/SystemLabelsPanel';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import Loader from '../components/common/Loader';
@@ -1298,6 +1299,7 @@ export default function SystemDetailPage({ section = 'system' }) {
           {section === 'system' && (
             <>
           <ReferenceStructurePanel projectId={projectId} systemId={systemId} system={system} onChanged={refreshSystem} />
+          <SystemLabelsPanel projectId={projectId} systemId={systemId} catalog={system.label_catalog || []} states={states} onChanged={refreshSystem} />
           <SystemDetailMacroPanel
             labelCatalog={system.label_catalog || []}
             handleSaveLabels={async (stateId, labels) => { await updateStateLabels(projectId, systemId, stateId, labels); await refreshSystem(); }}

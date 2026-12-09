@@ -813,3 +813,7 @@ export function createLambdaPottsModel(projectId, systemId, clusterId, payload) 
 export function updateStateLabels(projectId, systemId, stateId, labels) {
   return requestJSON(`/projects/${encodeURIComponent(projectId)}/systems/${encodeURIComponent(systemId)}/states/${encodeURIComponent(stateId)}/labels`, { method: 'PUT', body: { labels } });
 }
+
+export function createSystemLabel(projectId, systemId, name) {
+  return requestJSON(`/projects/${encodeURIComponent(projectId)}/systems/${encodeURIComponent(systemId)}/labels`, { method: 'POST', body: { name } });
+}

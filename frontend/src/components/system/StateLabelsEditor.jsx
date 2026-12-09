@@ -1,16 +1,15 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 export function StateLabelInput({ value, onChange, catalog = [], label = 'State labels' }) {
-  const [text, setText] = useState('');
-  const id = useId();
-  const add = () => {
-    const name = text.trim().replace(/\s+/g, ' ');
-    if (!name) return;
-    const canonical = catalog.find((tag) => tag.toLocaleLowerCase() === name.toLocaleLowerCase()) || name;
-    if (!value.some((tag) => tag.toLocaleLowerCase() === canonical.toLocaleLowerCase())) onChange([...value, canonical]);
-    setText('');
-  };
-  return <fieldset className="space-y-2"><legend className="text-sm font-medium">{label}</legend><div className="flex flex-wrap gap-1">{value.map((tag) => <span className="inline-flex items-center gap-2 rounded-full border border-blue-500/50 px-2 py-1 text-xs" key={tag}>{tag}<button type="button" aria-label={`Remove label ${tag}`} onClick={() => onChange(value.filter((v) => v !== tag))}>×</button></span>)}</div><div className="flex gap-2"><input aria-label={`${label}: new label`} className="min-w-0 flex-1 rounded border border-gray-500 bg-transparent px-2 py-1 text-sm" maxLength={80} list={id} value={text} placeholder="Choose or create a label" onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } }} /><datalist id={id}>{catalog.map((tag) => <option key={tag} value={tag} />)}</datalist><button type="button" className="rounded border border-blue-500 px-2 py-1 text-sm" disabled={!text.trim()} onClick={add}>Add label</button></div><p className="text-xs opacity-70">Multiple labels are allowed, e.g. Antagonist and ZMA. Press Enter or Add label for each.</p></fieldset>;
+  const available = catalog.filter((tag) => !value.includes(tag));
+  return <fieldset className="space-y-2"><legend className="text-sm font-medium">{label}</legend>
+    <div className="flex flex-wrap gap-1">{value.map((tag) => <span className="inline-flex items-center gap-2 rounded-full border border-blue-500/50 px-2 py-1 text-xs" key={tag}>{tag}<button type="button" aria-label={`Remove label ${tag}`} onClick={() => onChange(value.filter((v) => v !== tag))}>×</button></span>)}</div>
+    <select aria-label={`${label}: select label`} className="w-full rounded border border-gray-500 bg-gray-900 px-2 py-1 text-sm text-gray-100" value="" disabled={!available.length || value.length >= 64} onChange={(e) => { if (available.includes(e.target.value)) onChange([...value, e.target.value]); }}>
+      <option value="">{catalog.length ? (available.length ? 'Select a label to add' : 'All labels selected') : 'No labels created yet'}</option>
+      {available.map((tag) => <option key={tag} value={tag}>{tag}</option>)}
+    </select>
+    <p className="text-xs opacity-70">Select one or more labels. Create new ones in the System page's Labels section.</p>
+  </fieldset>;
 }
 
 export default function StateLabelsEditor({ state, catalog, onSave }) {

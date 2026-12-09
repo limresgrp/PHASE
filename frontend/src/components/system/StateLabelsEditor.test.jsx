@@ -1,13 +1,12 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import StateLabelsEditor from './StateLabelsEditor';
+import StateLabelsEditor, { StateLabelInput } from './StateLabelsEditor';
 import StateLabelPairSelector, { labelCohort } from './StateLabelPairSelector';
 
-test('edits multiple state labels and saves explicitly, reusing catalog spelling', async () => {
+test('selects existing labels and saves state assignments explicitly', async () => {
   const save = jest.fn().mockResolvedValue({});
   render(<StateLabelsEditor state={{ state_id: 's', name: 'State', labels: ['Antagonist'] }} catalog={['Antagonist', 'ZMA']} onSave={save} />);
   fireEvent.click(screen.getByText('Edit state labels'));
-  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'zma' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Add label' }));
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'ZMA' } });
   expect(save).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Save labels' }));
   await waitFor(() => expect(save).toHaveBeenCalledWith('s', ['Antagonist', 'ZMA']));
@@ -23,4 +22,16 @@ test('automatic membership includes all tagged states, ignores extra tags and bl
   render(<StateLabelPairSelector states={states} catalog={['A', 'B']} pair={['A', 'B']} onChange={() => {}} overlapPolicy="error" onOverlapChange={change} />);
   fireEvent.click(screen.getByRole('checkbox'));
   expect(change).toHaveBeenCalledWith('exclude');
+});
+
+test('assignment offers only existing unselected labels and directs creation to System Labels', () => {
+  const change = jest.fn();
+  const { rerender } = render(<StateLabelInput value={['Antagonist']} catalog={['Antagonist', 'ZMA']} onChange={change} />);
+  expect(screen.getAllByRole('option').map((option) => option.value)).toEqual(['', 'ZMA']);
+  expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Remove label Antagonist' }));
+  expect(change).toHaveBeenCalledWith([]);
+  rerender(<StateLabelInput value={[]} catalog={[]} onChange={change} />);
+  expect(screen.getByRole('combobox')).toBeDisabled();
+  expect(screen.getByText(/Create new ones in the System page's Labels section/)).toBeInTheDocument();
 });
