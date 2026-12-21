@@ -24,6 +24,7 @@ beforeEach(() => {
   projects.fetchClusterUiSetups.mockResolvedValue({ setups: [{ setup_id: 'region', name: 'Helix 6' }] });
   api.requestJSON.mockImplementation((url) => Promise.resolve(url.includes('/context') ? choices : url.includes('/analyses/saved') ? { metadata: { name: 'Immutable benchmark' } } : { job_id: 'queued' }));
   jobs.fetchJobStatus.mockImplementation(() => new Promise(() => {}));
+  api.downloadArchive.mockResolvedValue(undefined);
 });
 function page(path = '/projects/p/systems/s/experimental_benchmarks?cluster_id=c') {
   return render(<MemoryRouter initialEntries={[path]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><Routes>
@@ -34,7 +35,23 @@ function page(path = '/projects/p/systems/s/experimental_benchmarks?cluster_id=c
 test('lists existing benchmarks and opens dedicated result route with download', async () => {
   page(); fireEvent.click(await screen.findByText('Saved benchmark'));
   expect(await screen.findByTestId('results')).toHaveTextContent('Immutable benchmark');
-  expect(screen.getByRole('link', { name: /Download CSV/ })).toHaveAttribute('href', expect.stringMatching(/analyses\/saved\/download/));
+  fireEvent.click(screen.getByRole('button', { name: /Download CSV/ }));
+  await waitFor(() => expect(api.downloadArchive).toHaveBeenCalledWith(
+    '/projects/p/systems/s/experimental-benchmarks/analyses/saved/download?cluster_id=c', 'benchmark-saved.zip'));
+  expect(screen.getByTestId('results')).toHaveTextContent('Immutable benchmark');
+});
+
+test('archive download shows progress and reports errors without navigating away', async () => {
+  let rejectDownload;
+  api.downloadArchive.mockImplementation(() => new Promise((resolve, reject) => { rejectDownload = reject; }));
+  page('/projects/p/systems/s/experimental_benchmarks/saved?cluster_id=c');
+  await screen.findByTestId('results');
+  fireEvent.click(screen.getByRole('button', { name: /Download CSV/ }));
+  expect(screen.getByRole('button', { name: 'Preparing download...' })).toBeDisabled();
+  rejectDownload(new Error('The download did not return a ZIP archive.'));
+  expect(await screen.findByText('The download did not return a ZIP archive.')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /Download CSV/ })).toBeEnabled();
+  expect(screen.getByTestId('results')).toHaveTextContent('Immutable benchmark');
 });
 test('run hyperparameters stay in the popup and submit a background benchmark', async () => {
   page(); await screen.findByText('Saved benchmark');

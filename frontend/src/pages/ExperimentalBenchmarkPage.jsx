@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import AnalysisStateUpdates from '../components/common/AnalysisStateUpdates';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { CircleHelp, Download, Info, Plus, Trash2, X } from 'lucide-react';
-import { requestJSON } from '../api/client';
+import { downloadArchive, requestJSON } from '../api/client';
 import { fetchSystem, fetchClusterAnalyses, deleteClusterAnalysis, fetchClusterUiSetups } from '../api/projects';
 import { fetchJobStatus } from '../api/jobs';
 import HelpDrawer from '../components/common/HelpDrawer';
@@ -35,6 +35,7 @@ export default function ExperimentalBenchmarkPage() {
   const [form, setForm] = useState(defaults);
   const [useLabels, setUseLabels] = useState(false);
   const [busy, setBusy] = useState(false), [revision, setRevision] = useState(0);
+  const [downloading, setDownloading] = useState(false);
   const [job, setJob] = useState(null), [status, setStatus] = useState(null);
   const [selections, setSelections] = useState([]), [selectionId, setSelectionId] = useState('');
   const [edgeMode, setEdgeMode] = useState('incident');
@@ -121,6 +122,16 @@ export default function ExperimentalBenchmarkPage() {
     try { await deleteClusterAnalysis(projectId, systemId, clusterId, TYPE, analysis.analysis_id); if (analysis.analysis_id === analysisId) navigate(`${page}?cluster_id=${clusterId}`); refresh(); }
     catch (err) { setError(err.message); }
   };
+  const download = async () => {
+    setDownloading(true); setError('');
+    try {
+      await downloadArchive(`${api}/analyses/${encodeURIComponent(analysisId)}/download?cluster_id=${encodeURIComponent(clusterId)}`, `benchmark-${analysisId}.zip`);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setDownloading(false);
+    }
+  };
   const changeContrast = (index, key, value) => setForm((prev) => ({ ...prev, contrasts: prev.contrasts.map((c, i) => i === index ? { ...c, [key]: value } : c) }));
   const allCohort = labelCohort(context.states, form.state_label_pair, form.overlap_policy);
   const cohort = !useLabels ? { valid: true, states: context.states.filter((s) => form.state_ids.includes(s.state_id)) } : { ...allCohort, states: form.state_subset === null || form.state_subset === undefined ? allCohort.states : allCohort.states.filter((s) => form.state_subset.includes(s.state_id)) };
@@ -143,7 +154,7 @@ export default function ExperimentalBenchmarkPage() {
         <p className="text-xs text-gray-400">Energies, ranks, statistics and fingerprint maps are recalculated using only the chosen region and energy terms, in the original zero-sum gauge. No fitting or assignment is rerun; the original benchmark stays unchanged. Each edge is counted once. Hotspot scores retain their original per-term definitions and are filtered to this scope.</p>
         {!selections.length && <p className="text-xs text-gray-400">Create a saved residue selection in the structure/selection workspace for this cluster.</p>}
       </section>}
-      {loading && <p>Loading benchmark summaries...</p>}{result ? <><a className="inline-flex items-center gap-2 rounded bg-blue-700 px-3 py-2 text-sm text-white" href={`/api/v1${api}/analyses/${analysisId}/download?cluster_id=${encodeURIComponent(clusterId)}`}><Download size={16} /> Download CSV / JSON / NPZ bundle (original whole protein)</a>{result.projection && <button className={input} onClick={() => {
+      {loading && <p>Loading benchmark summaries...</p>}{result ? <><button type="button" disabled={downloading} onClick={download} className="inline-flex items-center gap-2 rounded bg-blue-700 px-3 py-2 text-sm text-white disabled:opacity-50"><Download size={16} /> {downloading ? 'Preparing download...' : 'Download CSV / JSON / NPZ bundle (original whole protein)'}</button>{result.projection && <button className={input} onClick={() => {
         const url = URL.createObjectURL(new Blob([JSON.stringify(result, null, 2)], { type: 'application/json' }));
         const link = document.createElement('a'); link.href = url; link.download = `benchmark-${analysisId}-${selectionId || 'whole-protein'}-${edgeMode}-${termMode}.json`;
         document.body.appendChild(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 0);

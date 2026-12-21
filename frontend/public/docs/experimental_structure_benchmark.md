@@ -1,5 +1,43 @@
 # Experimental Structure Benchmark
 
+## What Question Does This Page Answer?
+
+**Where do my experimental PDBs lie relative to one another on several
+Potts-model contrasts, and do global scores hide different local patterns?**
+
+Use **Experimental Structure Benchmark** for an overview of many static,
+single-frame structures. Choose PDB-only states and one or more model pairs.
+Every PDB is evaluated independently; labels are optional annotations or
+optional statistical groups, not inputs to its energy.
+
+## How to Read the Main Results
+
+- **Within-set rank coordinates:** each point is one PDB. Each axis is a different model pair. Rank 0 is the lower-score/A-like end of this selected set; rank 1 is the higher-score/B-like end. A rank is relative, not an activation probability or an absolute classification.
+- **Scores table:** shows the actual energy differences and coverage behind the ranks. Prefer common support when comparing structures with missing residues.
+- **Local fingerprints / PCoA:** nearby points have similar patterns of local contributions, not necessarily similar global energy or geometric RMSD. PCoA axes are not additional endpoint axes.
+- **Global / local differences:** finds PDB pairs that rank similarly overall but differ locally; it is a way to choose comparisons worth investigating.
+- **Hotspots:** describes the model contrast/reference discrimination, not automatically the terms explaining why one particular PDB outranks another.
+- **Label statistics:** optional tests of your supplied categories, not software-inferred biological labels.
+
+**Start here:** select a result, inspect the rank map and score/coverage table,
+then choose an interesting PDB pair for a Comparative Structural Report.
+Changing label colors, visibility or priority does not recalculate ranks or
+change the analysis cohort. Choosing a different region/support can change ranks.
+
+## How Does This Relate to 3D and Other Pages?
+
+This page's main purpose is a multi-PDB, multi-axis overview, not a unique 3D
+color quantity. For a 3D explanation of a particular PDB-pair difference, use
+**Comparative Structural Report**. For commitment, frustration or reference
+hotspots on one model pair, use **Model-pair analysis**. Those 3D colors encode
+different quantities; a red residue is not a universal activation marker.
+
+| Your question | Page |
+|---|---|
+| Position many static PDBs on several model-pair axes | Experimental Structure Benchmark |
+| Explain which regions/residues/interactions distinguish two PDBs | Comparative Structural Report |
+| Compare frame distributions and local preference/strain on one model pair | Model-pair analysis |
+
 ## Frozen Common Support and Cross Receptor Comparisons
 
 New analyses use **common support** by default: a residue must have a usable

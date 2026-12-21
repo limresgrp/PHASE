@@ -1,5 +1,51 @@
 # Comparative Structural Report
 
+## What Question Does This Page Answer?
+
+**Why do two selected PDBs receive different scores on a model-pair axis,
+and which regions, residues and interactions account for that difference?**
+
+Use **Comparative Structural Report** after spotting an interesting structural
+comparison, for example in the Structure Benchmark. Choose model endpoints,
+static states and saved residue selections (regions or microswitches). The
+report scores those structures and decomposes their differences; it does not
+need to refit the Potts models or require a benchmark result first.
+
+## How to Read This Page
+
+There are TWO different pairs: **models A/B define the axis**; **First/Second
+PDBs define the comparison**. The focused change is always:
+
+`change = [E(A) - E(B)] for Second - [E(A) - E(B)] for First`
+
+- **Positive / blue:** that region or term pushes Second toward the higher-score, relatively B-like direction compared with First.
+- **Negative / red:** it pushes Second toward the lower-score, relatively A-like direction compared with First.
+- **Near zero:** little net difference for this term; opposing contributions can cancel in a regional total.
+- **Unavailable:** insufficient supported observations; this is not a measured zero.
+
+**Start here:** choose First and Second, read the named directional explanation,
+then inspect regional bars and the largest residue/interaction changes. Swapping
+the structures reverses the signs, but does not swap models A and B.
+
+## What Does Its 3D View Show?
+
+The report maps the selected comparison's local changes onto a loaded structure.
+It shows **where Second differs from First on the chosen model-score axis**, not
+an absolute A/B label for that PDB, and not commitment or frustration.
+Read the active metric and legend: red/blue in a difference view concern the
+Second-minus-First comparison. Optional orange markers flag sequence mismatches
+relative to the reference and override score colors; orange is not a large
+energy contribution. Inspect mutation details and common-support coverage.
+
+| Your question | Page |
+|---|---|
+| Explain a focused PDB-pair difference in named regions and local terms | Comparative Structural Report |
+| Find interesting PDB pairs across several score axes | Experimental Structure Benchmark |
+| Inspect trajectory distributions, commitment, frustration or reference hotspots | Model-pair analysis |
+
+This report explains a model-score difference. It does not establish that a
+residue caused the difference, predicts a mutation effect, or proves activation.
+
 ## Frozen Common Support and Cross Receptor Comparisons
 
 New analyses use **common support** by default: a residue must have a usable
@@ -26,8 +72,8 @@ unusable descriptors must be masked, never treated as observed zeros.
 
 To investigate different supports, create separate analyses with different input
 cohorts. Model-pair runs use their selected samples; Comparative Reports use their
-selected states. Structure Benchmark additionally offers **Advanced: restrict the
-analyzed cohort** within its selected label pair (at least one state per label).
+selected states. Structure Benchmark selects static states directly, with optional label-based
+grouping and an optional restricted cohort (at least one state per chosen label).
 Each analysis freezes its own common support.
 
 Automatic updates suggest only new states that preserve every residue in the

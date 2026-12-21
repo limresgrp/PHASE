@@ -1,4 +1,52 @@
-# Endpoint Frustration Analysis
+# Model-pair Analysis
+
+## What Question Does This Page Answer?
+
+**How do selected trajectories or PDBs behave under two endpoint Potts models,
+and where does their local model preference or strain come from?**
+
+Use **Model-pair analysis** to examine one model contrast in detail. Select
+models A and B and the ensembles to evaluate. A and B are user-chosen endpoints,
+not automatically inactive and active. Each tab answers a different question:
+
+| Tab / view | Use it to ask | Read it as |
+|---|---|---|
+| Delta energy distributions | Where does each ensemble sit on the A-versus-B score axis? | Each curve summarizes frame scores E(A) - E(B). Lower is relatively A-like; higher is relatively B-like. A single PDB is a line. |
+| Commitment | Which local terms repeatedly favor one endpoint? | A frequency of local preference across frames, not a kinetic committor or an activation probability. |
+| Frustration | Where is local strain high, and under which endpoint? | A normalized local-strain diagnostic, not the same quantity as delta energy. |
+| Discriminative hotspots | Which residue/interaction terms best distinguish the reference endpoints? | Ranked parameter differences or reference-ensemble discrimination, depending on mode. |
+
+**Start here:** open an existing delta-energy analysis, check the actual A/B
+names and common support, then inspect a region or local diagnostic if needed.
+Do not interpret zero delta energy as a biological dividing line; compare
+ensembles and their ordering on the same axis and support.
+
+## What Does the 3D View Mean?
+
+The loaded PDB supplies geometry; the selected analysis/sample supplies values.
+Loading a different PDB does not recompute the analysis on that PDB.
+
+- **Commitment:** red = A-leaning, blue = B-leaning local preference.
+- **Symmetric frustration:** green = lower strain, red = higher strain. Here red does NOT mean A-like.
+- **Frustration polarity:** red = less frustrated under A, blue = less frustrated under B.
+- **Centered displays:** values are deviations from your selected MD baseline, not absolute levels.
+- **Hotspots:** unsigned importance uses pale-to-orange; signed ensemble preference uses red A-like / blue B-like. Importance and preference are different.
+
+Check the metric, sample, frame/average, centering and edge-blending controls
+before interpreting a color. Edge-weighted residue colors include incident
+interactions; they are not node-only measurements. None of these views proves
+causal allostery or a mutation effect.
+
+## Which Related Page Should I Use?
+
+| Your question | Page |
+|---|---|
+| Compare ensembles and local diagnostics on one model pair | Model-pair analysis |
+| Position many static PDBs on several model-pair axes | Experimental Structure Benchmark |
+| Explain the difference between two PDBs in named regions and terms | Comparative Structural Report |
+
+The benchmark gives an overview; the report explains a focused structural
+comparison. They share energetic ingredients but do not display the same statistic.
 
 ## Frozen Common Support and Cross Receptor Comparisons
 
@@ -26,8 +74,8 @@ unusable descriptors must be masked, never treated as observed zeros.
 
 To investigate different supports, create separate analyses with different input
 cohorts. Model-pair runs use their selected samples; Comparative Reports use their
-selected states. Structure Benchmark additionally offers **Advanced: restrict the
-analyzed cohort** within its selected label pair (at least one state per label).
+selected states. Structure Benchmark selects static states directly, with optional label-based
+grouping and an optional restricted cohort (at least one state per chosen label).
 Each analysis freezes its own common support.
 
 Automatic updates suggest only new states that preserve every residue in the
@@ -82,8 +130,8 @@ Commitment measures which endpoint is locally preferred by the delta parameters:
 
 Interpretation:
 
-- `q ≈ 1`: active-leaning under the chosen A/B ordering
-- `q ≈ 0`: inactive-leaning
+- `q ≈ 1`: A-leaning under the chosen A/B ordering
+- `q ≈ 0`: B-leaning
 - `q ≈ 0.5`: locally neutral / mixed
 
 The web page can display:

@@ -1,5 +1,33 @@
 # Endpoint Analysis 3D Viewer
 
+## What Question Does This Viewer Answer?
+
+**Where on the protein is the selected ensemble locally A/B-leaning or strained?**
+
+Use this as the spatial companion to **Model-pair analysis**, after choosing a
+saved commitment/frustration result and a sample. The PDB supplies the geometry;
+colors come from the selected analysis/sample, not automatically from the loaded
+PDB. Check whether you are looking at an ensemble summary or a selected frame.
+
+## Read the Colors Before Reading the Structure
+
+| Active metric | Meaning of colors | It is NOT |
+|---|---|---|
+| Commitment | Red = A-leaning; blue = B-leaning local preference | A kinetic committor, activation probability, or causal importance |
+| Symmetric frustration | Green = lower local strain; red = higher local strain | A/B preference; red here does not mean A-like |
+| Frustration polarity | Red = less frustrated under A; blue = less frustrated under B | The global energy difference |
+| Centered mode | Deviation from the selected reference MD baseline | The original absolute level |
+
+**Start here:** confirm model names A/B, sample, metric, summary/frame, and
+centering. Leave edge-weighted blending off to see node-only values first;
+enabling it blends incident interactions into residue colors. A strong color
+identifies a feature of this diagnostic, not a proven biological switch.
+
+To explain **why one PDB scores differently from another**, use the Comparative
+Structural Report's difference view instead. To identify terms separating the
+reference endpoints, use Discriminative hotspots. Their colors are not the
+same measurement as this viewer's colors.
+
 This viewer colors a loaded structure using the endpoint analysis currently selected on the cluster.
 
 ## What is colored

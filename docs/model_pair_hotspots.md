@@ -1,5 +1,36 @@
 # Model-pair Discriminative Hotspots
 
+## What Question Does This Page Answer?
+
+**Which residue and interaction terms most distinguish my two endpoint models
+or their reference ensembles?**
+
+Use **Discriminative hotspots** to prioritize local terms for inspection and
+follow-up. This is different from asking where a particular PDB lies globally,
+or which terms explain a score difference between two particular PDBs.
+
+## How to Read the Ranking and 3D Network
+
+- **Parameter mode:** large importance means the fitted model parameters differ strongly at that term; it does not demonstrate separation in observed ensembles.
+- **Ensemble mode:** the effect measures separation between your A and B reference ensembles. Check sign, uncertainty and observation counts as well as magnitude.
+- **Unsigned importance coloring:** pale-to-orange shows how strong the ranked distinction is, not which endpoint a displayed ensemble prefers.
+- **Endpoint preference coloring:** red means the selected ensemble's term is relatively A-like; blue means relatively B-like, compared with the balanced reference midpoint.
+
+**The ranking and preference color answer different questions.** A top-ranked
+term can be A-like in your chosen sample even when its whole-protein score is
+relatively B-like. Other terms, including many small ones, also contribute.
+The 3D PDB supplies geometry; select the intended analysis ensemble separately.
+Grey/unselected residues are not evidence of zero contribution. Edge blending
+changes displayed residue colors, not the stored separate node/edge ranking.
+
+**Start here:** use ensemble mode with suitable A/B reference MDs, inspect the
+strongest supported effects, then color an ensemble of interest. These are
+candidate discriminative terms, not established causal switches or mutation effects.
+
+For a many-PDB overview use **Experimental Structure Benchmark**. For the terms
+explaining **Second PDB minus First PDB**, use **Comparative Structural Report**;
+reference discrimination and a specific PDB-pair decomposition are not interchangeable.
+
 ## Frozen Common Support and Cross Receptor Comparisons
 
 New analyses use **common support** by default: a residue must have a usable
@@ -26,8 +57,8 @@ unusable descriptors must be masked, never treated as observed zeros.
 
 To investigate different supports, create separate analyses with different input
 cohorts. Model-pair runs use their selected samples; Comparative Reports use their
-selected states. Structure Benchmark additionally offers **Advanced: restrict the
-analyzed cohort** within its selected label pair (at least one state per label).
+selected states. Structure Benchmark selects static states directly, with optional label-based
+grouping and an optional restricted cohort (at least one state per chosen label).
 Each analysis freezes its own common support.
 
 Automatic updates suggest only new states that preserve every residue in the
